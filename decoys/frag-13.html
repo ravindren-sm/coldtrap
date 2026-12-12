@@ -1,0 +1,26 @@
+<section class="decoy-fragment" data-id="frag-13" data-category="audit">
+  <header>
+    <span class="badge">AUDIT</span>
+    <h3>PLC Setpoint Change-Control & Supervisory Sign-Off Audit Log</h3>
+  </header>
+  <p>Immutable SCADA authorization trail capturing operator setpoint modifications, interlock overrides, and two-person approval confirmations.</p>
+  <dl>
+      <div><dt>SCADA Node</dt><dd>NG04-HMI-SRV-01</dd></div>
+      <div><dt>PLC Controller</dt><dd>Allen-Bradley ControlLogix 5580</dd></div>
+      <div><dt>Retention Policy</dt><dd>7 years WORM archive</dd></div>
+      <div><dt>Audit Period</dt><dd>2026-12-01 – 2026-12-11</dd></div>
+  </dl>
+  <table>
+    <thead>
+      <tr><th>Timestamp (UTC)</th><th>Operator ID</th><th>Tag / Parameter</th><th>Old Value</th><th>New Value</th><th>Approver</th></tr>
+    </thead>
+    <tbody>
+        <tr><td>2026-12-02T13:14:22Z</td><td>j.henderson</td><td>room1_c</td><td>-18.5 °C</td><td>-18.0 °C</td><td>s.patel</td></tr>
+        <tr><td>2026-12-04T09:42:05Z</td><td>m.kowalski</td><td>compressor_rpm</td><td>1400 RPM</td><td>1450 RPM</td><td>j.henderson</td></tr>
+        <tr><td>2026-12-06T22:10:49Z</td><td>r.thompson</td><td>room2_c</td><td>-19.0 °C</td><td>-19.5 °C</td><td>s.patel</td></tr>
+        <tr><td>2026-12-09T04:05:11Z</td><td>j.henderson</td><td>defrost_active</td><td>true</td><td>false</td><td>auto-term</td></tr>
+        <tr><td>2026-12-11T01:30:00Z</td><td>s.patel</td><td>room3_c</td><td>-20.0 °C</td><td>-20.0 °C</td><td>verified</td></tr>
+    </tbody>
+  </table>
+  <p class="fragment-notes"><strong>Engineering &amp; QA Notes:</strong> Guardrail policy prohibits positive (> -10.0 °C) room setpoints without physical maintenance keyswitch engagement inside NG-04 MCC.</p>
+</section>

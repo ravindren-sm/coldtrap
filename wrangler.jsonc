@@ -1,0 +1,54 @@
+{
+  "name": "coldtrap",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-01",
+  "assets": {
+    "directory": "./public",
+    "binding": "ASSETS",
+    "run_worker_first": [
+      "/",
+      "/robots.txt",
+      "/llms.txt",
+      "/agent-checkin",
+      "/login",
+      "/beacon",
+      "/hmi",
+      "/hmi/*",
+      "/archive",
+      "/archive/*",
+      "/internal-index",
+      "/internal-index/*",
+      "/v1/*",
+      "/wp-login.php",
+      "/.env",
+      "/dash",
+      "/dash/*",
+      "/ops-7f3k2q",
+      "/ops-7f3k2q/*"
+    ]
+  },
+  "ai": { "binding": "AI" },
+  "kv_namespaces": [
+    {
+      "binding": "KV",
+      "id": "70b4a1950ef84158b9567bbae735d07c"
+    }
+  ],
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "coldtrap",
+      "database_id": "dfcdace2-1cbf-40f2-b039-2963f82a27a3"
+    }
+  ],
+  "r2_buckets": [
+    {
+      "binding": "R2",
+      "bucket_name": "coldtrap-evidence"
+    }
+  ],
+  "observability": { "enabled": true },
+  "vars": {
+    "OPS_PATH": "ops-7f3k2q"
+  }
+}

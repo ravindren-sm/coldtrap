@@ -1,0 +1,26 @@
+<section class="decoy-fragment" data-id="frag-02" data-category="telemetry">
+  <header>
+    <span class="badge">TELEMETRY</span>
+    <h3>Machine Room & Vault Ammonia (NH3) Gas Detector Telemetry</h3>
+  </header>
+  <p>Real-time electrochemical and infrared R-717 concentration readings sampled every 60 seconds across Northgate NG-04 ammonia detection zones.</p>
+  <dl>
+      <div><dt>PLC Channel</dt><dd>SAF-NH3-BUS-01</dd></div>
+      <div><dt>Alarm Tier 1 / 2</dt><dd>25 ppm / 150 ppm</dd></div>
+      <div><dt>Exhaust Fan Mode</dt><dd>Continuous Low (4200 CFM)</dd></div>
+      <div><dt>Sample Interval</dt><dd>60 s rolling average</dd></div>
+  </dl>
+  <table>
+    <thead>
+      <tr><th>Sensor ID</th><th>Zone Location</th><th>Current (ppm)</th><th>24h Peak (ppm)</th><th>Cell Temp (°C)</th><th>Loop Status</th></tr>
+    </thead>
+    <tbody>
+        <tr><td>NH3-MR-01</td><td>Machine Room Compressor Deck</td><td>1.4</td><td>2.1</td><td>19.4</td><td>NOMINAL</td></tr>
+        <tr><td>NH3-MR-02</td><td>High-Pressure Receiver Relief</td><td>0.8</td><td>1.5</td><td>18.9</td><td>NOMINAL</td></tr>
+        <tr><td>NH3-R1-03</td><td>Room 1 Evaporator Catwalk</td><td>0.0</td><td>0.4</td><td>-18.0</td><td>NOMINAL</td></tr>
+        <tr><td>NH3-R2-04</td><td>Room 2 Holding Vault North</td><td>0.0</td><td>0.2</td><td>-19.5</td><td>NOMINAL</td></tr>
+        <tr><td>NH3-R3-05</td><td>Room 3 Blast Freezer Penthouse</td><td>0.2</td><td>0.7</td><td>-20.0</td><td>NOMINAL</td></tr>
+    </tbody>
+  </table>
+  <p class="fragment-notes"><strong>Engineering &amp; QA Notes:</strong> All five 4-20 mA loops passed automated HART diagnostic heartbeat checks. Zero ventilation boost relays triggered during reporting window.</p>
+</section>

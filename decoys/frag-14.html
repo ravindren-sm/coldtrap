@@ -1,0 +1,26 @@
+<section class="decoy-fragment" data-id="frag-14" data-category="audit">
+  <header>
+    <span class="badge">AUDIT</span>
+    <h3>Emergency Ventilation & Refrigeration E-Stop Interlock Drill Audit</h3>
+  </header>
+  <p>Semi-annual functional test of ammonia emergency shutdown mushrooms, high-level compressor cutouts, and purge exhaust damper interlocks.</p>
+  <dl>
+      <div><dt>Drill Reference</dt><dd>DRILL-NG04-2026-H2</dd></div>
+      <div><dt>Test Conductor</dt><dd>S. Patel (Plant Chief Engineer)</dd></div>
+      <div><dt>Witness</dt><dd>Fargo Fire Hazmat Liaison</dd></div>
+      <div><dt>Overall Result</dt><dd>PASS (100% Trip Verification)</dd></div>
+  </dl>
+  <table>
+    <thead>
+      <tr><th>Interlock Circuit</th><th>Simulated Trigger</th><th>Expected Action</th><th>Observed Latency</th><th>Verified</th></tr>
+    </thead>
+    <tbody>
+        <tr><td>E-Stop Mushroom MR-North</td><td>Manual latch depressed</td><td>Shunt-trip MCC + King Valve close</td><td>0.4 s</td><td>PASS</td></tr>
+        <tr><td>NH3 High-High (150 ppm)</td><td>20 mA loop injection</td><td>30,000 CFM purge fan + beacon</td><td>1.1 s</td><td>PASS</td></tr>
+        <tr><td>HPR-01 High Pressure Cutout</td><td>1515 kPa test manifold</td><td>Hardwire trip COMP-SCREW-01/02</td><td>0.3 s</td><td>PASS</td></tr>
+        <tr><td>LTR-01 High Liquid Level</td><td>Float switch test lever</td><td>Close main liquid feed SOL-MAIN</td><td>0.6 s</td><td>PASS</td></tr>
+        <tr><td>Room 3 Man-Trap Alarm</td><td>Inside panic push-button</td><td>Strobe + SCADA priority 1</td><td>0.2 s</td><td>PASS</td></tr>
+    </tbody>
+  </table>
+  <p class="fragment-notes"><strong>Engineering &amp; QA Notes:</strong> All safety-instrumented functions restored and verified green on main annunciator panel prior to restarting lead compressor.</p>
+</section>

@@ -1,0 +1,202 @@
+[
+  {
+    "id": "frag-01",
+    "r2_key": "decoys/frag-01.html",
+    "title": "Room 1 Chiller Bay Evaporator Coil Telemetry (EVAP-R1-A1/A2)",
+    "category": "telemetry",
+    "sha256": "1d210e900e71e205141788eb63c358b765d2468854e3c62b3095650465c24d2f",
+    "bytes": 1725
+  },
+  {
+    "id": "frag-02",
+    "r2_key": "decoys/frag-02.html",
+    "title": "Machine Room & Vault Ammonia (NH3) Gas Detector Telemetry",
+    "category": "telemetry",
+    "sha256": "8f41ce32837d550585b80cab5d7f336926ae71ace8db25146d5fea87e6b28286",
+    "bytes": 1728
+  },
+  {
+    "id": "frag-03",
+    "r2_key": "decoys/frag-03.html",
+    "title": "Twin-Stage Screw Compressor Suction & Discharge Telemetry",
+    "category": "telemetry",
+    "sha256": "1dcd5b0d75cdd1ed581ad0f526525bc372c776f347259b4297509e96e7670319",
+    "bytes": 1679
+  },
+  {
+    "id": "frag-04",
+    "r2_key": "decoys/frag-04.html",
+    "title": "Evaporative Condenser Fan VFD & Sump Conductivity Telemetry",
+    "category": "telemetry",
+    "sha256": "84e07a402d417f36922689bf4350e8c4223c8e96599a724bf46d5a40917f1b2b",
+    "bytes": 1623
+  },
+  {
+    "id": "frag-05",
+    "r2_key": "decoys/frag-05.html",
+    "title": "Room 3 Blast Freezer Core Probe & Airflow Velocity Telemetry",
+    "category": "telemetry",
+    "sha256": "d22733990d1234aaa31850d483326a69bebe5f23591d42a92b16c0e5ea3525c8",
+    "bytes": 1679
+  },
+  {
+    "id": "frag-06",
+    "r2_key": "decoys/frag-06.html",
+    "title": "Compressor COMP-SCREW-01 Oil Pressure & Differential Filter Inspection",
+    "category": "maintenance",
+    "sha256": "eb1234f17f0920910f5e5eb22c314102429ebdb91a98e71ba2bd14d7995a5717",
+    "bytes": 1657
+  },
+  {
+    "id": "frag-07",
+    "r2_key": "decoys/frag-07.html",
+    "title": "Electrochemical Ammonia (NH3) Sensor Quarterly Calibration Record",
+    "category": "maintenance",
+    "sha256": "4effb16d2c064822a03f39edc714fb5d963e0e9f9ea926279d0db3720bb3244c",
+    "bytes": 1681
+  },
+  {
+    "id": "frag-08",
+    "r2_key": "decoys/frag-08.html",
+    "title": "Evaporator Fan Motor Bearing & Vibration Spectrum Work Order",
+    "category": "maintenance",
+    "sha256": "140f4a50eaedbafcdc36be87446ddd3ddd0d66b230ff7138e5219b624a53a1a4",
+    "bytes": 1666
+  },
+  {
+    "id": "frag-09",
+    "r2_key": "decoys/frag-09.html",
+    "title": "Ammonia Liquid Solenoid & Back-Pressure Regulator Servicing Log",
+    "category": "maintenance",
+    "sha256": "00cd4819b29ff7015750666f20dcafb99be520f40305f1b4eabcf19da9b6112e",
+    "bytes": 1835
+  },
+  {
+    "id": "frag-10",
+    "r2_key": "decoys/frag-10.html",
+    "title": "Underfloor Glycol Heat-Recovery Loop Pump & Seal Maintenance",
+    "category": "maintenance",
+    "sha256": "8f3926dd734f2c117dab4f8d99c9f69c35d78c57411372d3c41695d46b8d973d",
+    "bytes": 1750
+  },
+  {
+    "id": "frag-11",
+    "r2_key": "decoys/frag-11.html",
+    "title": "IIAR 6 Annual Mechanical Integrity Inspection Summary",
+    "category": "audit",
+    "sha256": "08f6d17ea1b19675037e0fc9b75ae252021a064f16193999b5b9db0b47314a14",
+    "bytes": 1762
+  },
+  {
+    "id": "frag-12",
+    "r2_key": "decoys/frag-12.html",
+    "title": "OSHA PSM / EPA RMP Process Hazard & Ammonia Charge Audit Trail",
+    "category": "audit",
+    "sha256": "130041d1bf8b966957b20262b6b440268d9a79a44c06f5a2861969ab75476f66",
+    "bytes": 1736
+  },
+  {
+    "id": "frag-13",
+    "r2_key": "decoys/frag-13.html",
+    "title": "PLC Setpoint Change-Control & Supervisory Sign-Off Audit Log",
+    "category": "audit",
+    "sha256": "00eb195f6f38efd3e1eb22c1d65b7e2b5d83fd71a4b83b4130bba085d8a1c44b",
+    "bytes": 1765
+  },
+  {
+    "id": "frag-14",
+    "r2_key": "decoys/frag-14.html",
+    "title": "Emergency Ventilation & Refrigeration E-Stop Interlock Drill Audit",
+    "category": "audit",
+    "sha256": "db9c79c53fe5cbdda24cdccbcdbeed32f89e2f55a1ddf679203c2ca4a514ede3",
+    "bytes": 1827
+  },
+  {
+    "id": "frag-15",
+    "r2_key": "decoys/frag-15.html",
+    "title": "Cold-Chain Custody & Outbound Trailer Seal Integrity Audit Log",
+    "category": "audit",
+    "sha256": "849eeec49046156583c47a3726c0240cb3e03f04cc55afcf17877418a62115d5",
+    "bytes": 1692
+  },
+  {
+    "id": "frag-16",
+    "r2_key": "decoys/frag-16.html",
+    "title": "Room 3 Blast Freezer Hot-Gas Defrost Cycle Master Schedule",
+    "category": "defrost",
+    "sha256": "7ae5c7eb03071688d86c41018878099c10406fe4a495e228641c63489c759f08",
+    "bytes": 1624
+  },
+  {
+    "id": "frag-17",
+    "r2_key": "decoys/frag-17.html",
+    "title": "Evaporator Coil Frost-Load & Drain-Pan Heater Amperage Log",
+    "category": "defrost",
+    "sha256": "cf6a950642afa3544b33d71937fed6917817335f6b48c618c480ac66c2165f06",
+    "bytes": 1577
+  },
+  {
+    "id": "frag-18",
+    "r2_key": "decoys/frag-18.html",
+    "title": "Staging Vestibule & High-Speed Door Air-Curtain Defrost Sequence",
+    "category": "defrost",
+    "sha256": "c7e73a558fe9adef72518b9bc83482e2ea89f88a8875f583509b7450c974e2a7",
+    "bytes": 1666
+  },
+  {
+    "id": "frag-19",
+    "r2_key": "decoys/frag-19.html",
+    "title": "Room 1 & Room 2 Staggered Water/Hot-Gas Defrost Matrix",
+    "category": "defrost",
+    "sha256": "f596c9b7986a3a68f22fc209aefc7b4543944c50c08de5d6eb5827abfd297292",
+    "bytes": 1689
+  },
+  {
+    "id": "frag-20",
+    "r2_key": "decoys/frag-20.html",
+    "title": "Defrost Termination Temperature & Pump-Down Recovery Log",
+    "category": "defrost",
+    "sha256": "3bd95d78b46da6658caf1ec3f444a5b59e04aec9bfcba881c3a41047227913d9",
+    "bytes": 1640
+  },
+  {
+    "id": "frag-21",
+    "r2_key": "decoys/frag-21.html",
+    "title": "USDA FSIS Cold-Storage Temperature Verification Log (Est. NG-04)",
+    "category": "compliance",
+    "sha256": "20f515d9c0e1fe751177ee57f70d5d22356177832268de8d6cd1aedd3809e4ec",
+    "bytes": 1780
+  },
+  {
+    "id": "frag-22",
+    "r2_key": "decoys/frag-22.html",
+    "title": "FDA 21 CFR Part 117 Preventive Controls Thermal Record",
+    "category": "compliance",
+    "sha256": "b7ece7340ae68cab8bc2e3522e373f8c9f2f48d3e2a7dc3013007cd7b014cd72",
+    "bytes": 1679
+  },
+  {
+    "id": "frag-23",
+    "r2_key": "decoys/frag-23.html",
+    "title": "ASHRAE 15 & IIAR 2 Ammonia Machine Room Compliance Log",
+    "category": "compliance",
+    "sha256": "b8de8f859ee9d2520ffd6df639789241924f0c942ed612ad2491a28cf1e4ffaa",
+    "bytes": 1791
+  },
+  {
+    "id": "frag-24",
+    "r2_key": "decoys/frag-24.html",
+    "title": "HACCP Critical Control Point Deviation & CAPA Register",
+    "category": "compliance",
+    "sha256": "3fe8553de1b843c31d508a7e696da78008fe839b4ad013787ff42fe803b6ac20",
+    "bytes": 1787
+  },
+  {
+    "id": "frag-25",
+    "r2_key": "decoys/frag-25.html",
+    "title": "ISO 22000 / BRCGS NIST-Traceable Thermometer Calibration Log",
+    "category": "compliance",
+    "sha256": "f92a170cd928d252e6b8875ffcd52fb282a7e10849773928303589d291b07ea1",
+    "bytes": 1651
+  }
+]

@@ -1,0 +1,26 @@
+<section class="decoy-fragment" data-id="frag-16" data-category="defrost">
+  <header>
+    <span class="badge">DEFROST</span>
+    <h3>Room 3 Blast Freezer Hot-Gas Defrost Cycle Master Schedule</h3>
+  </header>
+  <p>Staggered hot-gas defrost sequence for Room 3 blast freezer evaporators preventing simultaneous suction-header thermal spikes.</p>
+  <dl>
+      <div><dt>Schedule Table</dt><dd>DEF-SCH-R3-V4</dd></div>
+      <div><dt>Hot-Gas Pressure</dt><dd>580 kPa regulated</dd></div>
+      <div><dt>Max Cycle Duration</dt><dd>28 min (temp-terminated +12 °C)</dd></div>
+      <div><dt>Drain Line Heat</dt><dd>240V trace 15 W/ft</dd></div>
+  </dl>
+  <table>
+    <thead>
+      <tr><th>Evaporator</th><th>Cycle Slots (UTC)</th><th>Pump-Down (m)</th><th>Hot-Gas (m)</th><th>Bleed/Drip (m)</th><th>Fan Delay (m)</th></tr>
+    </thead>
+    <tbody>
+        <tr><td>EVAP-R3-01</td><td>01:00 / 09:00 / 17:00</td><td>5</td><td>14</td><td>4</td><td>3</td></tr>
+        <tr><td>EVAP-R3-02</td><td>02:00 / 10:00 / 18:00</td><td>5</td><td>14</td><td>4</td><td>3</td></tr>
+        <tr><td>EVAP-R3-03</td><td>03:00 / 11:00 / 19:00</td><td>5</td><td>15</td><td>4</td><td>3</td></tr>
+        <tr><td>EVAP-R3-04</td><td>04:00 / 12:00 / 20:00</td><td>5</td><td>14</td><td>4</td><td>3</td></tr>
+        <tr><td>EVAP-R3-05</td><td>05:00 / 13:00 / 21:00</td><td>5</td><td>13</td><td>4</td><td>3</td></tr>
+    </tbody>
+  </table>
+  <p class="fragment-notes"><strong>Engineering &amp; QA Notes:</strong> Interlock logic blocks any two Room 3 coils from entering hot-gas admission simultaneously, holding room air swing below 1.2 °C.</p>
+</section>

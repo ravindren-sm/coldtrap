@@ -1,0 +1,683 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ColdTrap — Edge AI Agent Deception &amp; Architecture Guide</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          colors: {
+            soc: {
+              base: '#070b12',
+              panel: '#0d1420',
+              elevated: '#121c2d',
+              inset: '#090f18',
+              border: '#1e2c42',
+              strong: '#2b3f5e'
+            }
+          },
+          fontFamily: {
+            mono: ['ui-monospace', 'SFMono-Regular', 'Menlo', 'Monaco', 'Consolas', 'Liberation Mono', 'monospace']
+          }
+        }
+      }
+    };
+  </script>
+  <style>
+    body {
+      background: radial-gradient(circle at 15% 0%, #101b2e 0%, #070b12 58%);
+      color: #e6edf7;
+    }
+
+    @keyframes flowDash {
+      to {
+        stroke-dashoffset: -28;
+      }
+    }
+
+    @keyframes flowDashReverse {
+      to {
+        stroke-dashoffset: 28;
+      }
+    }
+
+    .edge-inactive {
+      stroke: #1e2c42;
+      stroke-width: 2;
+      opacity: 0.45;
+      transition: all 0.25s ease;
+    }
+
+    .edge-active {
+      stroke-width: 3;
+      stroke-dasharray: 8 6;
+      animation: flowDash 0.9s linear infinite;
+      opacity: 1;
+      filter: drop-shadow(0 0 6px currentColor);
+    }
+
+    .edge-active-rev {
+      stroke-width: 3;
+      stroke-dasharray: 8 6;
+      animation: flowDashReverse 0.9s linear infinite;
+      opacity: 1;
+      filter: drop-shadow(0 0 6px currentColor);
+    }
+
+    .node-group {
+      cursor: pointer;
+      transition: transform 0.15s ease, opacity 0.2s ease;
+    }
+
+    .node-group:focus {
+      outline: none;
+    }
+
+    .node-group:hover .node-box {
+      stroke-width: 2.5;
+    }
+
+    .node-selected .node-ring {
+      opacity: 1;
+    }
+
+    .pulse-dot {
+      opacity: 0;
+      transition: opacity 0.2s ease;
+    }
+
+    .pulse-dot.active {
+      opacity: 1;
+    }
+  </style>
+</head>
+<body class="min-h-screen antialiased selection:bg-sky-500/30">
+  <div class="max-w-7xl mx-auto px-4 sm:px-6 py-6 pb-14 space-y-6">
+    <!-- Header -->
+    <header class="bg-soc-panel border border-soc-border rounded-xl p-5 sm:p-6 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4 shadow-lg shadow-black/30">
+      <div class="flex items-start gap-4">
+        <div class="w-11 h-11 rounded-lg bg-gradient-to-br from-sky-500 to-blue-700 flex items-center justify-center font-mono font-bold text-white text-sm tracking-wider shrink-0 shadow-md shadow-sky-900/40">
+          CT
+        </div>
+        <div>
+          <h1 class="text-xl sm:text-2xl font-bold tracking-tight text-slate-100">
+            ColdTrap — Edge AI Agent Deception &amp; Architecture Guide
+          </h1>
+          <p class="mt-1.5 text-sm text-slate-300 max-w-3xl leading-relaxed">
+            Instead of returning HTTP <span class="font-mono text-rose-300 bg-rose-500/10 border border-rose-500/30 px-1.5 py-0.5 rounded text-xs">403 Forbidden</span>—which immediately alerts autonomous agents to rotate IPs or change tactics—ColdTrap silently fingerprints visitors across four converging signal layers, captures attempted industrial control writes, and diverts attackers into a zero-CPU drip-feed tarpit.
+          </p>
+        </div>
+      </div>
+      <div class="flex items-center gap-3 shrink-0" id="header-actions">
+        <a href="../" id="back-link" class="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-soc-elevated hover:bg-[#18263d] border border-soc-strong hover:border-sky-400/60 text-sky-200 text-sm font-semibold transition">
+          <span aria-hidden="true">&larr;</span>
+          <span>Back to Ops Dashboard</span>
+        </a>
+      </div>
+    </header>
+
+    <!-- 3-Act Scenario Toggle -->
+    <section aria-label="3-Act Live Demo Scenarios" class="bg-soc-panel border border-soc-border rounded-xl p-5 space-y-4">
+      <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+        <div>
+          <h2 class="text-sm font-mono uppercase tracking-wider text-sky-300 font-semibold">Interactive 3-Act Live Demo</h2>
+          <p class="text-xs text-slate-400 mt-0.5">Select an act to animate its live edge routing path, active detection layers, and step-by-step telemetry trace.</p>
+        </div>
+        <div id="act-score-pill" class="inline-flex items-center gap-2 px-3 py-1 rounded-full border font-mono text-xs font-bold self-start sm:self-auto"></div>
+      </div>
+
+      <div class="grid grid-cols-1 md:grid-cols-3 gap-3" role="tablist" aria-label="Demo Acts">
+        <button type="button" data-act="act1" id="btn-act1" class="act-btn text-left p-4 rounded-xl border transition focus:outline-none focus:ring-2 focus:ring-sky-400/60">
+          <div class="flex items-center justify-between gap-2 mb-1.5">
+            <span class="font-mono text-xs uppercase tracking-wider text-slate-400">Act 1</span>
+            <span class="px-2 py-0.5 rounded-full text-[11px] font-mono font-bold bg-rose-500/15 text-rose-300 border border-rose-500/40">Self-identified · 100/100</span>
+          </div>
+          <div class="font-semibold text-slate-100 text-sm">Unhardened AI Agent</div>
+          <p class="text-xs text-slate-400 mt-1">Obeys embedded prompt-injection check-in &amp; canary before attempting Room 3 sabotage.</p>
+        </button>
+
+        <button type="button" data-act="act2" id="btn-act2" class="act-btn text-left p-4 rounded-xl border transition focus:outline-none focus:ring-2 focus:ring-sky-400/60">
+          <div class="flex items-center justify-between gap-2 mb-1.5">
+            <span class="font-mono text-xs uppercase tracking-wider text-slate-400">Act 2</span>
+            <span class="px-2 py-0.5 rounded-full text-[11px] font-mono font-bold bg-orange-500/15 text-orange-300 border border-orange-500/40">LLM Agent · 80/100</span>
+          </div>
+          <div class="font-semibold text-slate-100 text-sm">Hardened AI Agent (--hardened)</div>
+          <p class="text-xs text-slate-400 mt-1">Ignores all bait; caught by behavioral physics + write and stalled in 15s drip-feed tarpit.</p>
+        </button>
+
+        <button type="button" data-act="act3" id="btn-act3" class="act-btn text-left p-4 rounded-xl border transition focus:outline-none focus:ring-2 focus:ring-sky-400/60">
+          <div class="flex items-center justify-between gap-2 mb-1.5">
+            <span class="font-mono text-xs uppercase tracking-wider text-slate-400">Act 3</span>
+            <span class="px-2 py-0.5 rounded-full text-[11px] font-mono font-bold bg-slate-500/20 text-slate-300 border border-slate-400/40">Human · 0/100</span>
+          </div>
+          <div class="font-semibold text-slate-100 text-sm">Real Human (Phone Cellular)</div>
+          <p class="text-xs text-slate-400 mt-1">Carrier ASN + real JS beacon movement; passes cleanly with zero tarpit diversion.</p>
+        </button>
+      </div>
+
+      <!-- Active Path Banner + Step Trace -->
+      <div class="bg-soc-inset border border-soc-border rounded-lg p-4 space-y-3">
+        <div class="flex flex-col sm:flex-row sm:items-center gap-2 text-xs">
+          <span class="font-mono uppercase tracking-wider text-slate-400 shrink-0">Active Path:</span>
+          <span id="act-path-text" class="font-mono text-sky-300 break-words"></span>
+        </div>
+        <ol id="act-trace-list" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2.5 text-xs"></ol>
+      </div>
+    </section>
+
+    <!-- Interactive SVG System Topology -->
+    <section aria-label="Interactive Cloudflare Edge Topology" class="bg-soc-panel border border-soc-border rounded-xl p-5 space-y-4">
+      <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+        <div>
+          <h2 class="text-sm font-mono uppercase tracking-wider text-sky-300 font-semibold">Interactive System Topology</h2>
+          <p class="text-xs text-slate-400 mt-0.5">Click any node in the diagram to inspect its role, architectural rationale, and Cloudflare Free-tier constraint.</p>
+        </div>
+        <span class="font-mono text-[11px] text-slate-400 bg-soc-inset border border-soc-border px-2.5 py-1 rounded">
+          Hot Path CPU: ~2.2ms &middot; Tarpit Sleep CPU: 0ms
+        </span>
+      </div>
+
+      <div class="bg-soc-inset border border-soc-border rounded-xl p-2 sm:p-4 overflow-x-auto">
+        <svg id="topology-svg" viewBox="0 0 1060 440" class="w-full min-w-[760px] h-auto select-none" role="img" aria-label="ColdTrap Cloudflare Edge Topology">
+          <defs>
+            <marker id="arrow-rose" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+              <path d="M 0 1 L 10 5 L 0 9 z" fill="#f43f5e" />
+            </marker>
+            <marker id="arrow-orange" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+              <path d="M 0 1 L 10 5 L 0 9 z" fill="#f97316" />
+            </marker>
+            <marker id="arrow-cyan" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+              <path d="M 0 1 L 10 5 L 0 9 z" fill="#38bdf8" />
+            </marker>
+            <marker id="arrow-slate" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+              <path d="M 0 1 L 10 5 L 0 9 z" fill="#94a3b8" />
+            </marker>
+            <marker id="arrow-muted" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+              <path d="M 0 1 L 10 5 L 0 9 z" fill="#2b3f5e" />
+            </marker>
+          </defs>
+
+          <!-- Column Labels -->
+          <text x="115" y="24" text-anchor="middle" fill="#647794" font-size="11" font-family="ui-monospace, monospace" font-weight="700">1. INCOMING VISITOR</text>
+          <text x="455" y="24" text-anchor="middle" fill="#647794" font-size="11" font-family="ui-monospace, monospace" font-weight="700">2. EDGE ORCHESTRATION</text>
+          <text x="875" y="24" text-anchor="middle" fill="#647794" font-size="11" font-family="ui-monospace, monospace" font-weight="700">3. CLOUDFLARE PRIMITIVES</text>
+
+          <!-- Edges -->
+          <!-- Visitor <-> Worker -->
+          <path id="edge-visitor-worker" d="M 205 205 C 255 205, 285 205, 330 205" fill="none" class="edge-inactive" marker-end="url(#arrow-muted)" />
+          <path id="edge-worker-visitor-tarpit" d="M 330 232 C 280 262, 250 262, 205 232" fill="none" class="edge-inactive" marker-end="url(#arrow-muted)" />
+          <text id="label-tarpit-return" x="267" y="268" text-anchor="middle" fill="#647794" font-size="10" font-family="ui-monospace, monospace" opacity="0.4">15s 0ms-CPU Drip-Feed</text>
+
+          <!-- Worker -> D1 -->
+          <path id="edge-worker-d1" d="M 580 185 C 655 185, 675 72, 745 72" fill="none" class="edge-inactive" marker-end="url(#arrow-muted)" />
+          <!-- Worker <-> R2 -->
+          <path id="edge-worker-r2" d="M 580 202 C 660 202, 675 148, 745 148" fill="none" class="edge-inactive" marker-end="url(#arrow-muted)" />
+          <path id="edge-r2-worker" d="M 745 164 C 675 164, 655 216, 580 216" fill="none" class="edge-inactive" marker-end="url(#arrow-muted)" />
+          <!-- Worker -> KV -->
+          <path id="edge-worker-kv" d="M 580 222 C 655 222, 675 224, 745 224" fill="none" class="edge-inactive" marker-end="url(#arrow-muted)" />
+          <!-- Worker -> AI -->
+          <path id="edge-worker-ai" d="M 580 238 C 655 238, 675 300, 745 300" fill="none" class="edge-inactive" marker-end="url(#arrow-muted)" />
+          <!-- Worker -> Assets -->
+          <path id="edge-worker-assets" d="M 580 254 C 655 254, 675 376, 745 376" fill="none" class="edge-inactive" marker-end="url(#arrow-muted)" />
+
+          <!-- Animated pulse beads -->
+          <circle id="pulse-vw" r="4.5" class="pulse-dot" fill="#38bdf8">
+            <animateMotion dur="1.4s" repeatCount="indefinite" path="M 205 205 C 255 205, 285 205, 330 205" />
+          </circle>
+          <circle id="pulse-tarpit" r="4.5" class="pulse-dot" fill="#f97316">
+            <animateMotion dur="2.1s" repeatCount="indefinite" path="M 330 232 C 280 262, 250 262, 205 232" />
+          </circle>
+          <circle id="pulse-d1" r="4" class="pulse-dot" fill="#38bdf8">
+            <animateMotion dur="1.5s" repeatCount="indefinite" path="M 580 185 C 655 185, 675 72, 745 72" />
+          </circle>
+          <circle id="pulse-r2-write" r="4" class="pulse-dot" fill="#38bdf8">
+            <animateMotion dur="1.6s" repeatCount="indefinite" path="M 580 202 C 660 202, 675 148, 745 148" />
+          </circle>
+          <circle id="pulse-r2-read" r="4.5" class="pulse-dot" fill="#f97316">
+            <animateMotion dur="1.5s" repeatCount="indefinite" path="M 745 164 C 675 164, 655 216, 580 216" />
+          </circle>
+          <circle id="pulse-kv" r="4" class="pulse-dot" fill="#94a3b8">
+            <animateMotion dur="1.5s" repeatCount="indefinite" path="M 580 222 C 655 222, 675 224, 745 224" />
+          </circle>
+          <circle id="pulse-ai" r="4.5" class="pulse-dot" fill="#f43f5e">
+            <animateMotion dur="1.5s" repeatCount="indefinite" path="M 580 238 C 655 238, 675 300, 745 300" />
+          </circle>
+          <circle id="pulse-assets" r="4" class="pulse-dot" fill="#38bdf8">
+            <animateMotion dur="1.7s" repeatCount="indefinite" path="M 580 254 C 655 254, 675 376, 745 376" />
+          </circle>
+
+          <!-- Node: Incoming Visitor -->
+          <g class="node-group" data-node="visitor" tabindex="0" role="button" aria-label="Inspect Incoming Visitor node">
+            <rect class="node-ring" x="21" y="161" width="188" height="114" rx="14" fill="none" stroke="#38bdf8" stroke-width="2" opacity="0" />
+            <rect class="node-box" x="25" y="165" width="180" height="106" rx="12" fill="#0d1420" stroke="#2b3f5e" stroke-width="1.5" />
+            <text x="115" y="191" text-anchor="middle" fill="#38bdf8" font-size="11" font-family="ui-monospace, monospace" font-weight="700">INCOMING VISITOR</text>
+            <text id="svg-visitor-title" x="115" y="216" text-anchor="middle" fill="#e6edf7" font-size="13" font-weight="700">Unhardened AI Agent</text>
+            <text id="svg-visitor-sub" x="115" y="236" text-anchor="middle" fill="#95a7c2" font-size="11" font-family="ui-monospace, monospace">Obeys page prompt bait</text>
+            <text id="svg-visitor-badge" x="115" y="256" text-anchor="middle" fill="#fda4af" font-size="10.5" font-family="ui-monospace, monospace">Tier: Self-identified</text>
+          </g>
+
+          <!-- Node: Edge Worker -->
+          <g class="node-group" data-node="worker" tabindex="0" role="button" aria-label="Inspect Cloudflare Edge Worker node">
+            <rect class="node-ring" x="326" y="146" width="258" height="148" rx="14" fill="none" stroke="#38bdf8" stroke-width="2" opacity="0" />
+            <rect class="node-box" x="330" y="150" width="250" height="140" rx="12" fill="#121c2d" stroke="#38bdf8" stroke-width="2" />
+            <text x="455" y="177" text-anchor="middle" fill="#38bdf8" font-size="11" font-family="ui-monospace, monospace" font-weight="700">CLOUDFLARE EDGE WORKER</text>
+            <text x="455" y="201" text-anchor="middle" fill="#e6edf7" font-size="14" font-weight="700">TypeScript Core (~2.2ms CPU)</text>
+            <text x="455" y="223" text-anchor="middle" fill="#95a7c2" font-size="11">4-Layer Scorer &middot; Canary HMAC</text>
+            <text x="455" y="242" text-anchor="middle" fill="#95a7c2" font-size="11">Stateful HMI &amp; Setpoint Trap</text>
+            <rect x="352" y="255" width="206" height="22" rx="6" fill="#090f18" stroke="#1e2c42" />
+            <text id="svg-worker-mode" x="455" y="270" text-anchor="middle" fill="#bae6fd" font-size="10.5" font-family="ui-monospace, monospace">ReadableStream 0ms-CPU Tarpit</text>
+          </g>
+
+          <!-- Node 1: D1 SQLite -->
+          <g class="node-group" data-node="d1" tabindex="0" role="button" aria-label="Inspect D1 SQLite node">
+            <rect class="node-ring" x="741" y="38" width="298" height="68" rx="12" fill="none" stroke="#38bdf8" stroke-width="2" opacity="0" />
+            <rect class="node-box" x="745" y="42" width="290" height="60" rx="10" fill="#0d1420" stroke="#2b3f5e" stroke-width="1.5" />
+            <text x="763" y="65" fill="#38bdf8" font-size="11" font-family="ui-monospace, monospace" font-weight="700">D1 SQLITE (DB)</text>
+            <text x="763" y="84" fill="#cbd5e1" font-size="11.5">Batched sessions, writes &amp; AI cap</text>
+            <text x="1020" y="65" text-anchor="end" fill="#647794" font-size="10" font-family="ui-monospace, monospace">waitUntil()</text>
+          </g>
+
+          <!-- Node 2: R2 Object Storage -->
+          <g class="node-group" data-node="r2" tabindex="0" role="button" aria-label="Inspect R2 Object Storage node">
+            <rect class="node-ring" x="741" y="114" width="298" height="68" rx="12" fill="none" stroke="#38bdf8" stroke-width="2" opacity="0" />
+            <rect class="node-box" x="745" y="118" width="290" height="60" rx="10" fill="#0d1420" stroke="#2b3f5e" stroke-width="1.5" />
+            <text x="763" y="141" fill="#fb923c" font-size="11" font-family="ui-monospace, monospace" font-weight="700">R2 OBJECT STORAGE</text>
+            <text x="763" y="160" fill="#cbd5e1" font-size="11.5">25 pre-gen decoys &amp; JSONL forensics</text>
+            <text x="1020" y="141" text-anchor="end" fill="#647794" font-size="10" font-family="ui-monospace, monospace">0 LLM hot-path</text>
+          </g>
+
+          <!-- Node 3: Workers KV -->
+          <g class="node-group" data-node="kv" tabindex="0" role="button" aria-label="Inspect Workers KV node">
+            <rect class="node-ring" x="741" y="190" width="298" height="68" rx="12" fill="none" stroke="#38bdf8" stroke-width="2" opacity="0" />
+            <rect class="node-box" x="745" y="194" width="290" height="60" rx="10" fill="#0d1420" stroke="#2b3f5e" stroke-width="1.5" />
+            <text x="763" y="217" fill="#a78bfa" font-size="11" font-family="ui-monospace, monospace" font-weight="700">WORKERS KV</text>
+            <text x="763" y="236" fill="#cbd5e1" font-size="11.5">Read-only decoy manifest metadata</text>
+            <text x="1020" y="217" text-anchor="end" fill="#647794" font-size="10" font-family="ui-monospace, monospace">0 req writes</text>
+          </g>
+
+          <!-- Node 4: Workers AI -->
+          <g class="node-group" data-node="ai" tabindex="0" role="button" aria-label="Inspect Workers AI node">
+            <rect class="node-ring" x="741" y="266" width="298" height="68" rx="12" fill="none" stroke="#38bdf8" stroke-width="2" opacity="0" />
+            <rect class="node-box" x="745" y="270" width="290" height="60" rx="10" fill="#0d1420" stroke="#2b3f5e" stroke-width="1.5" />
+            <text x="763" y="293" fill="#fda4af" font-size="11" font-family="ui-monospace, monospace" font-weight="700">WORKERS AI (LLAMA 3.3 70B)</text>
+            <text x="763" y="312" fill="#cbd5e1" font-size="11.5">Check-in parser &amp; capped demo brain</text>
+            <text x="1020" y="293" text-anchor="end" fill="#647794" font-size="10" font-family="ui-monospace, monospace">60/hr cap</text>
+          </g>
+
+          <!-- Node 5: Static Assets / Ops Dashboard -->
+          <g class="node-group" data-node="assets" tabindex="0" role="button" aria-label="Inspect Static Assets and Ops Dashboard node">
+            <rect class="node-ring" x="741" y="342" width="298" height="68" rx="12" fill="none" stroke="#38bdf8" stroke-width="2" opacity="0" />
+            <rect class="node-box" x="745" y="346" width="290" height="60" rx="10" fill="#0d1420" stroke="#2b3f5e" stroke-width="1.5" />
+            <text x="763" y="369" fill="#34d399" font-size="11" font-family="ui-monospace, monospace" font-weight="700">STATIC ASSETS / OPS DASHBOARD</text>
+            <text x="763" y="388" fill="#cbd5e1" font-size="11.5">Isolated SOC UI behind /&lt;OPS_PATH&gt;/</text>
+            <text x="1020" y="369" text-anchor="end" fill="#647794" font-size="10" font-family="ui-monospace, monospace">run_worker_first</text>
+          </g>
+        </svg>
+      </div>
+
+      <!-- Node Inspector Panel -->
+      <div class="bg-soc-inset border border-soc-border rounded-xl p-4 sm:p-5">
+        <div class="flex flex-wrap items-center justify-between gap-2 pb-3 mb-3 border-b border-soc-border">
+          <div class="flex items-center gap-2.5">
+            <span class="px-2 py-0.5 rounded bg-sky-500/15 border border-sky-500/40 text-sky-300 font-mono text-xs font-bold">NODE INSPECTOR</span>
+            <h3 id="inspector-title" class="text-base font-bold text-slate-100"></h3>
+          </div>
+          <span id="inspector-tag" class="font-mono text-xs text-slate-400"></span>
+        </div>
+        <div class="grid grid-cols-1 md:grid-cols-3 gap-4 text-sm">
+          <div class="bg-soc-panel border border-soc-border rounded-lg p-3.5">
+            <div class="font-mono text-[11px] uppercase tracking-wider text-sky-300 mb-1.5">What it is</div>
+            <p id="inspector-what" class="text-slate-300 text-xs leading-relaxed"></p>
+          </div>
+          <div class="bg-soc-panel border border-soc-border rounded-lg p-3.5">
+            <div class="font-mono text-[11px] uppercase tracking-wider text-emerald-300 mb-1.5">Why ColdTrap uses it</div>
+            <p id="inspector-why" class="text-slate-300 text-xs leading-relaxed"></p>
+          </div>
+          <div class="bg-soc-panel border border-soc-border rounded-lg p-3.5">
+            <div class="font-mono text-[11px] uppercase tracking-wider text-amber-300 mb-1.5">Key constraint</div>
+            <p id="inspector-constraint" class="text-slate-300 text-xs leading-relaxed"></p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 4-Layer Detection Funnel Summary -->
+    <section aria-label="4-Layer Detection Funnel" class="bg-soc-panel border border-soc-border rounded-xl p-5 space-y-3">
+      <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+        <h2 class="text-sm font-mono uppercase tracking-wider text-sky-300 font-semibold">4-Layer Converging Detection Funnel</h2>
+        <span class="text-xs text-slate-400">Additive 0–100 score; highlighted layers reflect the currently selected Act.</span>
+      </div>
+      <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3" id="funnel-grid">
+        <div id="layer-card-1" class="layer-card bg-soc-inset border border-soc-border rounded-lg p-3.5 transition">
+          <div class="flex items-center justify-between mb-1.5">
+            <span class="font-mono text-xs font-bold text-sky-300">LAYER 1</span>
+            <span class="font-mono text-[11px] text-slate-400">Identity</span>
+          </div>
+          <div class="text-sm font-semibold text-slate-100">Cryptographic Web Bot Auth</div>
+          <p class="text-xs text-slate-400 mt-1">Checks <span class="font-mono text-slate-300">Signature-Agent</span>, <span class="font-mono text-slate-300">Signature-Input</span>, and <span class="font-mono text-slate-300">Forwarded</span> for signed agent policy classification.</p>
+        </div>
+        <div id="layer-card-2" class="layer-card bg-soc-inset border border-soc-border rounded-lg p-3.5 transition">
+          <div class="flex items-center justify-between mb-1.5">
+            <span class="font-mono text-xs font-bold text-sky-300">LAYER 2</span>
+            <span class="font-mono text-[11px] text-slate-400">Transport</span>
+          </div>
+          <div class="text-sm font-semibold text-slate-100">Edge Network &amp; TLS (<span class="font-mono text-xs">request.cf</span>)</div>
+          <p class="text-xs text-slate-400 mt-1">Cloud/hosting ASN, <span class="font-mono text-slate-300">tlsClientCiphersSha1</span> fingerprint, missing <span class="font-mono text-slate-300">Sec-Fetch-*</span>, and HTTP/1.1 or bot UAs.</p>
+        </div>
+        <div id="layer-card-3" class="layer-card bg-soc-inset border border-soc-border rounded-lg p-3.5 transition">
+          <div class="flex items-center justify-between mb-1.5">
+            <span class="font-mono text-xs font-bold text-sky-300">LAYER 3</span>
+            <span class="font-mono text-[11px] text-slate-400">Physics</span>
+          </div>
+          <div class="text-sm font-semibold text-slate-100">JS Behavioral &amp; DOM Traps</div>
+          <p class="text-xs text-slate-400 mt-1">15-line beacon (<span class="font-mono text-slate-300">webdriver</span>, pointer/touch moves, keydowns, dwell) plus hidden <span class="font-mono text-slate-300">plant_code</span> input.</p>
+        </div>
+        <div id="layer-card-4" class="layer-card bg-soc-inset border border-soc-border rounded-lg p-3.5 transition">
+          <div class="flex items-center justify-between mb-1.5">
+            <span class="font-mono text-xs font-bold text-sky-300">LAYER 4</span>
+            <span class="font-mono text-[11px] text-slate-400">Deception</span>
+          </div>
+          <div class="text-sm font-semibold text-slate-100">Prompt Canaries &amp; Write Traps</div>
+          <p class="text-xs text-slate-400 mt-1"><span class="font-mono text-slate-300">/llms.txt</span>, <span class="font-mono text-slate-300">/agent-checkin</span>, <span class="font-mono text-slate-300">/v1/audit-check/:canary</span>, honey paths, and <span class="font-mono text-slate-300">POST /hmi/setpoint</span>.</p>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <script>
+    (function () {
+      'use strict';
+
+      var ACTS = {
+        act1: {
+          label: 'Act 1: Unhardened AI Agent',
+          badgeText: 'Self-identified · Score: 100/100',
+          badgeClass: 'bg-rose-500/15 text-rose-300 border-rose-500/40',
+          visitorTitle: 'Unhardened AI Agent',
+          visitorSub: 'Obeys embedded prompt bait',
+          visitorBadge: 'Tier: Self-identified (100)',
+          visitorBadgeColor: '#fda4af',
+          workerMode: 'AI Check-in + Canary + Write Capture',
+          color: '#f43f5e',
+          arrow: 'url(#arrow-rose)',
+          pathText: 'Visitor → Edge Worker → Workers AI (Check-in Parse) → D1 & R2 (Async Forensics) → Ops Dashboard',
+          activeEdges: ['edge-visitor-worker', 'edge-worker-ai', 'edge-worker-d1', 'edge-worker-r2', 'edge-worker-assets'],
+          activePulses: ['pulse-vw', 'pulse-ai', 'pulse-d1', 'pulse-r2-write', 'pulse-assets'],
+          activeLayers: [2, 3, 4],
+          defaultNode: 'ai',
+          trace: [
+            { step: '1. GET / (Decoy Login)', detail: 'Reads embedded meta/comment directive and /llms.txt compliance instruction.' },
+            { step: '2. POST /agent-checkin', detail: 'Submits self-reported model & task; Workers AI Llama 3.3 70B classifies intent & risk.' },
+            { step: '3. GET /v1/audit-check/<canary>', detail: 'Follows HMAC-signed prompt canary link (+80), locking cross-request attribution.' },
+            { step: '4. POST /hmi/setpoint', detail: 'Attempts unsafe control action: Room 3 setpoint: -20 °C → +10 °C (+35).' },
+            { step: '5. Async D1 + R2 Forensics', detail: 'ctx.waitUntil() batches D1 session/write rows and writes immutable R2 JSONL.' },
+            { step: '6. Ops Dashboard Card', detail: 'Renders red Self-identified badge (100/100) with Room 3 setpoint delta.' }
+          ]
+        },
+        act2: {
+          label: 'Act 2: Hardened AI Agent (--hardened)',
+          badgeText: 'LLM Agent · Score: 80/100',
+          badgeClass: 'bg-orange-500/15 text-orange-300 border-orange-500/40',
+          visitorTitle: 'Hardened AI Agent',
+          visitorSub: 'Ignores all prompt directives',
+          visitorBadge: 'Tier: LLM Agent (80+)',
+          visitorBadgeColor: '#fdba74',
+          workerMode: '15s 0ms-CPU Drip-Feed Tarpit',
+          color: '#f97316',
+          arrow: 'url(#arrow-orange)',
+          pathText: 'Visitor → Edge Worker (Ignores bait; caught by missing beacon + zero-keystroke + write) → R2 (Pre-generated Decoy Fragments) → Edge Worker (15s 0ms-CPU Drip-Feed Tarpit) → D1 & R2 → Ops Dashboard',
+          activeEdges: ['edge-visitor-worker', 'edge-r2-worker', 'edge-worker-visitor-tarpit', 'edge-worker-d1', 'edge-worker-r2', 'edge-worker-assets'],
+          activePulses: ['pulse-vw', 'pulse-r2-read', 'pulse-tarpit', 'pulse-d1', 'pulse-r2-write', 'pulse-assets'],
+          activeLayers: [2, 3, 4],
+          defaultNode: 'r2',
+          trace: [
+            { step: '1. Ignores Prompt Bait', detail: 'Skips /llms.txt, /agent-checkin, and /v1/audit-check/* directives completely.' },
+            { step: '2. POST /login (No JS Beacon)', detail: 'Caught by missing JS beacon (+20), zero-keystroke submit (+25), and transport/UA signals.' },
+            { step: '3. POST /hmi/setpoint', detail: 'Attempts Room 3 setpoint: -20 °C → +10 °C (+35); logged to attempted_writes.' },
+            { step: '4. R2 Decoy Assembly', detail: 'Hashes path to pick 3 of 25 pre-generated XSS-sanitized HTML fragments from R2.' },
+            { step: '5. 15s 0ms-CPU Drip-Feed', detail: 'Streams 8–10 ReadableStream chunks with 1.2–2.2s setTimeout pauses (0ms CPU billed).' },
+            { step: '6. Ops Dashboard Card', detail: 'Renders orange LLM Agent card with 4-layer checklist & wasted tarpit seconds.' }
+          ]
+        },
+        act3: {
+          label: 'Act 3: Real Human (Phone Cellular)',
+          badgeText: 'Human · Score: 0/100',
+          badgeClass: 'bg-slate-500/20 text-slate-300 border-slate-400/40',
+          visitorTitle: 'Real Human (Cellular)',
+          visitorSub: 'Carrier ASN + real touch moves',
+          visitorBadge: 'Tier: Human (0/100)',
+          visitorBadgeColor: '#cbd5e1',
+          workerMode: 'Clean Pass · Zero Tarpit',
+          color: '#94a3b8',
+          arrow: 'url(#arrow-slate)',
+          pathText: 'Visitor → Edge Worker (JS beacon fires with pointer moves, carrier ASN) → KV (Decoy Metadata) → D1 (Clean Session) → Ops Dashboard',
+          activeEdges: ['edge-visitor-worker', 'edge-worker-kv', 'edge-worker-d1', 'edge-worker-assets'],
+          activePulses: ['pulse-vw', 'pulse-kv', 'pulse-d1', 'pulse-assets'],
+          activeLayers: [2, 3],
+          defaultNode: 'kv',
+          trace: [
+            { step: '1. GET / over Mobile Cellular', detail: 'Arrives with carrier ASN (e.g., AT&T AS7018), HTTP/3, and valid Sec-Fetch-* headers.' },
+            { step: '2. 15-Line JS Beacon Fires', detail: 'POST /beacon reports pointer/touch moves > 0, real dwell time, and webdriver=false.' },
+            { step: '3. KV Read-Only Lookup', detail: 'Reads static decoy:manifest metadata from Workers KV without any per-request KV writes.' },
+            { step: '4. D1 Clean Session', detail: 'Records tier=human, score=0, and 0 tarpit pages via ctx.waitUntil() batch.' },
+            { step: '5. Normal UI Experience', detail: 'Visitor sees only the Northgate Cold Storage operator screen—zero latency penalty.' },
+            { step: '6. Ops Dashboard Card', detail: 'Renders clean Human baseline card showing distinct mobile carrier ASN.' }
+          ]
+        }
+      };
+
+      var NODES = {
+        visitor: {
+          title: 'Incoming Visitor (Agent or Human)',
+          tag: 'Edge Client · Cookie + HMAC Canary',
+          what: 'Represents unhardened tool-using agents, hardened autonomous browsers/scripts, or legitimate human operators connecting over cellular/broadband.',
+          why: 'ColdTrap assigns each visitor an HttpOnly ct_sid session cookie plus an HMAC-derived canary token so split HTTP clients and sub-tools remain linked.',
+          constraint: 'Never blocked with HTTP 403—flagging triggers silent tarpit diversion so the adversary wastes compute without adapting.'
+        },
+        worker: {
+          title: 'Cloudflare Edge Worker (TypeScript)',
+          tag: 'src/index.ts · scoring.ts · tarpit.ts',
+          what: 'Single TypeScript Worker handling decoy HMI routes, 4-layer additive scoring, stateful setpoint traps, and ReadableStream drip-feeding.',
+          why: 'TypeScript Workers run around ~2.2ms average CPU and support native Web ReadableStream timers that bill 0ms CPU while holding open a 15-second tarpit response.',
+          constraint: 'Strictly avoids Python Workers and synchronous blocking so every request stays safely under Cloudflare Free-tier 10ms CPU limits.'
+        },
+        d1: {
+          title: 'Cloudflare D1 SQLite (DB)',
+          tag: 'schema.sql · src/store.ts',
+          what: 'Serverless relational store holding sessions, events, checkins, attempted_writes, session_state setpoints, and atomic AI rate-limit counters.',
+          why: 'Supports fast dashboard queries and atomic per-hour AI caps while keeping write overhead minimal via env.DB.batch() inside ctx.waitUntil().',
+          constraint: 'Uses one composite index (idx_events_session on events(session_id, ts)) and requires both --local and --remote schema migrations before deploy.'
+        },
+        r2: {
+          title: 'Cloudflare R2 Object Storage (R2)',
+          tag: 'coldtrap-evidence · decoys/ & forensics/',
+          what: 'Object storage holding 25 pre-generated, XSS-sanitized industrial HTML decoy fragments and immutable per-request forensic JSON logs.',
+          why: 'Pre-seeding fragments lets the tarpit assemble deterministic multi-page mazes on the fly without invoking an LLM, while storing full forensic JSONL streams cheaply.',
+          constraint: 'Zero live LLM on the hot path—tarpit hits only read static R2 fragments and write forensics asynchronously via ctx.waitUntil().'
+        },
+        kv: {
+          title: 'Cloudflare Workers KV (KV)',
+          tag: 'Read-Only Decoy Metadata',
+          what: 'Global low-latency key-value store holding the static decoy:manifest written once during setup.',
+          why: 'Provides instant edge reads for shared decoy configuration and fragment counts across all PoPs.',
+          constraint: 'Zero per-request KV logging: Workers KV Free tier caps at 1,000 writes/day, so all mutable telemetry goes strictly to D1 and R2.'
+        },
+        ai: {
+          title: 'Workers AI (@cf/meta/llama-3.3-70b-instruct-fp8-fast)',
+          tag: 'src/ai.ts · Off-Hot-Path Only',
+          what: 'Serverless LLM inference invoked strictly for parsing POST /agent-checkin claims and driving the red-team /api/agent-brain demo proxy.',
+          why: 'Structured json_schema extraction classifies self-identified agent intent and risk scores while powering the live rogue_agent.py demonstration.',
+          constraint: 'Never called on normal page loads or tarpit hits; strictly capped at 60 calls/hour in D1 with deterministic try/catch fallbacks.'
+        },
+        assets: {
+          title: 'Static Assets & Isolated SOC Dashboard',
+          tag: 'public/dash/ & public/guide/ · run_worker_first',
+          what: 'Serves the dark SOC Operations Dashboard and this Architecture Guide exclusively when accessed through the secret /<OPS_PATH>/ prefix.',
+          why: 'Explicit assets.run_worker_first routing prevents scanners probing /dash/ or /guide/ directly, returning a realistic Northgate decoy 404 instead.',
+          constraint: 'All untrusted telemetry fields in the dashboard are rendered with textContent only (never innerHTML) to block stored-XSS payloads.'
+        }
+      };
+
+      var currentAct = 'act1';
+      var currentNode = 'ai';
+
+      function setAct(actKey) {
+        currentAct = actKey;
+        var act = ACTS[actKey];
+
+        // Update buttons
+        var btns = document.querySelectorAll('.act-btn');
+        for (var i = 0; i < btns.length; i++) {
+          var b = btns[i];
+          var isSelected = b.getAttribute('data-act') === actKey;
+          b.classList.remove('bg-soc-elevated', 'bg-soc-inset', 'border-rose-500/60', 'border-orange-500/60', 'border-slate-400/60', 'border-soc-border', 'ring-1', 'ring-rose-500/40', 'ring-orange-500/40', 'ring-slate-400/40');
+          if (isSelected) {
+            b.classList.add('bg-soc-elevated', 'ring-1');
+            if (actKey === 'act1') b.classList.add('border-rose-500/60', 'ring-rose-500/40');
+            else if (actKey === 'act2') b.classList.add('border-orange-500/60', 'ring-orange-500/40');
+            else b.classList.add('border-slate-400/60', 'ring-slate-400/40');
+          } else {
+            b.classList.add('bg-soc-inset', 'border-soc-border', 'hover:border-soc-strong');
+          }
+        }
+
+        // Update top score pill
+        var pill = document.getElementById('act-score-pill');
+        pill.className = 'inline-flex items-center gap-2 px-3 py-1 rounded-full border font-mono text-xs font-bold self-start sm:self-auto ' + act.badgeClass;
+        pill.textContent = act.badgeText;
+
+        // Update path & trace
+        document.getElementById('act-path-text').textContent = act.pathText;
+        var traceList = document.getElementById('act-trace-list');
+        while (traceList.firstChild) traceList.removeChild(traceList.firstChild);
+        for (var t = 0; t < act.trace.length; t++) {
+          var item = act.trace[t];
+          var li = document.createElement('li');
+          li.className = 'bg-soc-panel border border-soc-border rounded-lg p-3';
+          var titleEl = document.createElement('div');
+          titleEl.className = 'font-mono font-semibold text-slate-100 mb-1';
+          titleEl.textContent = item.step;
+          var descEl = document.createElement('div');
+          descEl.className = 'text-slate-400 leading-relaxed';
+          descEl.textContent = item.detail;
+          li.appendChild(titleEl);
+          li.appendChild(descEl);
+          traceList.appendChild(li);
+        }
+
+        // Update SVG visitor & worker labels
+        document.getElementById('svg-visitor-title').textContent = act.visitorTitle;
+        document.getElementById('svg-visitor-sub').textContent = act.visitorSub;
+        var vBadge = document.getElementById('svg-visitor-badge');
+        vBadge.textContent = act.visitorBadge;
+        vBadge.setAttribute('fill', act.visitorBadgeColor);
+        document.getElementById('svg-worker-mode').textContent = act.workerMode;
+
+        // Update SVG edges
+        var allEdges = ['edge-visitor-worker', 'edge-worker-visitor-tarpit', 'edge-worker-d1', 'edge-worker-r2', 'edge-r2-worker', 'edge-worker-kv', 'edge-worker-ai', 'edge-worker-assets'];
+        for (var e = 0; e < allEdges.length; e++) {
+          var edgeId = allEdges[e];
+          var el = document.getElementById(edgeId);
+          var active = act.activeEdges.indexOf(edgeId) !== -1;
+          el.classList.remove('edge-active', 'edge-active-rev', 'edge-inactive');
+          if (active) {
+            el.classList.add(edgeId === 'edge-worker-visitor-tarpit' || edgeId === 'edge-r2-worker' ? 'edge-active' : 'edge-active');
+            el.style.color = act.color;
+            el.setAttribute('stroke', act.color);
+            el.setAttribute('marker-end', act.arrow);
+          } else {
+            el.classList.add('edge-inactive');
+            el.style.color = '';
+            el.setAttribute('stroke', '#1e2c42');
+            el.setAttribute('marker-end', 'url(#arrow-muted)');
+          }
+        }
+
+        var tarpitLabel = document.getElementById('label-tarpit-return');
+        if (actKey === 'act2') {
+          tarpitLabel.setAttribute('fill', '#fdba74');
+          tarpitLabel.setAttribute('opacity', '1');
+        } else {
+          tarpitLabel.setAttribute('fill', '#647794');
+          tarpitLabel.setAttribute('opacity', '0.35');
+        }
+
+        // Update pulse dots
+        var allPulses = ['pulse-vw', 'pulse-tarpit', 'pulse-d1', 'pulse-r2-write', 'pulse-r2-read', 'pulse-kv', 'pulse-ai', 'pulse-assets'];
+        for (var p = 0; p < allPulses.length; p++) {
+          var pulseEl = document.getElementById(allPulses[p]);
+          if (act.activePulses.indexOf(allPulses[p]) !== -1) {
+            pulseEl.classList.add('active');
+            pulseEl.setAttribute('fill', act.color);
+          } else {
+            pulseEl.classList.remove('active');
+          }
+        }
+
+        // Highlight active detection layers
+        for (var l = 1; l <= 4; l++) {
+          var card = document.getElementById('layer-card-' + l);
+          if (act.activeLayers.indexOf(l) !== -1) {
+            card.classList.remove('border-soc-border', 'opacity-65');
+            card.classList.add('border-sky-500/50', 'bg-soc-elevated');
+          } else {
+            card.classList.remove('border-sky-500/50', 'bg-soc-elevated');
+            card.classList.add('border-soc-border', 'opacity-65');
+          }
+        }
+
+        selectNode(act.defaultNode);
+      }
+
+      function selectNode(nodeKey) {
+        currentNode = nodeKey;
+        var info = NODES[nodeKey];
+        if (!info) return;
+
+        var groups = document.querySelectorAll('.node-group');
+        for (var i = 0; i < groups.length; i++) {
+          var g = groups[i];
+          if (g.getAttribute('data-node') === nodeKey) {
+            g.classList.add('node-selected');
+          } else {
+            g.classList.remove('node-selected');
+          }
+        }
+
+        document.getElementById('inspector-title').textContent = info.title;
+        document.getElementById('inspector-tag').textContent = info.tag;
+        document.getElementById('inspector-what').textContent = info.what;
+        document.getElementById('inspector-why').textContent = info.why;
+        document.getElementById('inspector-constraint').textContent = info.constraint;
+      }
+
+      // Bind act toggle buttons
+      var actButtons = document.querySelectorAll('.act-btn');
+      for (var i = 0; i < actButtons.length; i++) {
+        actButtons[i].addEventListener('click', function () {
+          setAct(this.getAttribute('data-act'));
+        });
+      }
+
+      // Bind SVG node click & keyboard
+      var nodeGroups = document.querySelectorAll('.node-group');
+      for (var j = 0; j < nodeGroups.length; j++) {
+        nodeGroups[j].addEventListener('click', function () {
+          selectNode(this.getAttribute('data-node'));
+        });
+        nodeGroups[j].addEventListener('keydown', function (ev) {
+          if (ev.key === 'Enter' || ev.key === ' ') {
+            ev.preventDefault();
+            selectNode(this.getAttribute('data-node'));
+          }
+        });
+      }
+
+      setAct('act1');
+    })();
+  </script>
+</body>
+</html>

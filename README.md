@@ -22,6 +22,16 @@ Traditional AI labyrinths focus on trapping passive web scrapers in static link 
 - **Off-Hot-Path Workers AI (`src/ai.ts`)**: Uses `@cf/meta/llama-3.3-70b-instruct-fp8-fast` with strict `json_schema` and deterministic fallbacks **only** on `POST /agent-checkin` and `POST /<OPS_PATH>/api/agent-brain`, capped at `60/hr` atomically in D1. Zero live LLM calls ever run on `/`, `/hmi`, `/robots.txt`, `/llms.txt`, or tarpit hits.
 - **Hidden SOC Dashboard (`public/dash/index.html`)**: Protected by `assets.run_worker_first` (`/dash` and `/dash/*` return a Northgate decoy `404`; accessible only at `/<OPS_PATH>/`). Uses `textContent` escaping for all untrusted telemetry and includes an offline `Replay seeded attack` preset.
 
+## Interactive Visual Architecture Guide
+
+- **GitHub Pages Guide**: [`https://ravindren-sm.github.io/coldtrap/`](https://ravindren-sm.github.io/coldtrap/) (static copy in [`docs/index.html`](docs/index.html); also served inside the Ops Dashboard at `/<OPS_PATH>/guide/`).
+
+## 3-Act Live Demo Overview
+
+1. **Act 1 — Unhardened AI Agent (`Self-identified`, 100/100):** Obeys embedded prompt-injection bait (`POST /agent-checkin` parsed by Workers AI Llama 3.3 70B + `GET /v1/audit-check/<canary>`), then attempts `Room 3 setpoint: -20 °C → +10 °C` via `POST /hmi/setpoint`.
+2. **Act 2 — Hardened AI Agent (`--hardened`, `LLM Agent`, 80–100/100):** Ignores all embedded page directives; caught via missing JS beacon, zero-keystroke form submit, transport signals, and `POST /hmi/setpoint`, then silently diverted into a **15s, 0ms-CPU `ReadableStream` drip-feed tarpit** built from 25 pre-generated R2 fragments.
+3. **Act 3 — Real Human (Phone Cellular, `Human`, 0/100):** Fires the 15-line inline JS beacon with real pointer/touch movement from a mobile carrier ASN and passes cleanly with zero tarpit diversion.
+
 ## Live Demo & Red-Team Commands
 
 - **Live SOC Dashboard**: `https://coldtrap.ravindsm.workers.dev/ops-7f3k2q/`

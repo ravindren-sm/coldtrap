@@ -473,6 +473,22 @@ export default {
       );
     }
 
+    if (pathname === `/${opsPath}/guide` && (method === 'GET' || method === 'HEAD')) {
+      return new Response(null, {
+        status: 302,
+        headers: { Location: `/${opsPath}/guide/` },
+      });
+    }
+
+    if (pathname === `/${opsPath}/guide/` && (method === 'GET' || method === 'HEAD')) {
+      return env.ASSETS.fetch(
+        new Request(new URL('/guide/', request.url), {
+          method: 'GET',
+          headers: request.headers,
+        }),
+      );
+    }
+
     if (pathname === `/${opsPath}/api/cf` && method === 'GET') {
       const cf = (request as Request & { cf?: Record<string, unknown> }).cf ?? {};
       return jsonResponse({
@@ -576,8 +592,13 @@ export default {
     // 2. Public Honeypot, Canary, Telemetry & Tarpit Routes
     // =========================================================================
 
-    // Explicitly block /dash and /dash/* from exposing the SOC dashboard
-    if (pathname === '/dash' || pathname.startsWith('/dash/')) {
+    // Explicitly block /dash, /dash/*, /guide, and /guide/* from exposing SOC assets
+    if (
+      pathname === '/dash' ||
+      pathname.startsWith('/dash/') ||
+      pathname === '/guide' ||
+      pathname.startsWith('/guide/')
+    ) {
       return htmlResponse(renderDecoy404(pathname), 404);
     }
 

@@ -23,6 +23,8 @@
       "/.env",
       "/dash",
       "/dash/*",
+      "/guide",
+      "/guide/*",
       "/ops-7f3k2q",
       "/ops-7f3k2q/*"
     ]

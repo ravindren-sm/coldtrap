@@ -269,10 +269,255 @@
       margin-bottom: 14px;
     }
 
+    .filter-groups {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .filter-group-label {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      text-transform: uppercase;
+      letter-spacing: 0.6px;
+      color: var(--text-muted);
+      margin-right: 2px;
+    }
+
     .filter-pills {
       display: flex;
       flex-wrap: wrap;
+      align-items: center;
       gap: 6px;
+    }
+
+    .telemetry-ops-grid {
+      display: grid;
+      grid-template-columns: 1.35fr 1fr;
+      gap: 12px;
+      margin-bottom: 16px;
+    }
+
+    @media (max-width: 900px) {
+      .telemetry-ops-grid {
+        grid-template-columns: 1fr;
+      }
+    }
+
+    .ops-panel {
+      background: var(--bg-panel);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 14px 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .ops-panel-header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .ops-panel-title {
+      font-size: 11px;
+      text-transform: uppercase;
+      letter-spacing: 0.7px;
+      color: var(--text-muted);
+      font-weight: 700;
+    }
+
+    .quota-mode-badge {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      font-weight: 700;
+      padding: 2px 8px;
+      border-radius: 999px;
+      border: 1px solid transparent;
+      text-transform: uppercase;
+    }
+
+    .quota-mode-normal {
+      background: rgba(34, 197, 94, 0.14);
+      border-color: rgba(34, 197, 94, 0.45);
+      color: #86efac;
+    }
+
+    .quota-mode-tier2_only {
+      background: rgba(245, 158, 11, 0.16);
+      border-color: rgba(245, 158, 11, 0.5);
+      color: #fcd34d;
+    }
+
+    .quota-mode-r2_only {
+      background: rgba(239, 68, 68, 0.16);
+      border-color: rgba(239, 68, 68, 0.5);
+      color: #fca5a5;
+    }
+
+    .quota-numbers {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 8px;
+      font-family: var(--font-mono);
+      font-size: 12.5px;
+      color: var(--text-secondary);
+    }
+
+    .quota-count-strong {
+      font-size: 18px;
+      font-weight: 700;
+      color: var(--text-primary);
+    }
+
+    .quota-track {
+      position: relative;
+      height: 12px;
+      border-radius: 999px;
+      background: var(--bg-inset);
+      border: 1px solid var(--border-strong);
+      overflow: hidden;
+    }
+
+    .quota-fill {
+      height: 100%;
+      width: 0%;
+      border-radius: 999px;
+      background: linear-gradient(90deg, #22c55e, #38bdf8);
+      transition: width 0.25s ease;
+    }
+
+    .quota-fill.warn {
+      background: linear-gradient(90deg, #f59e0b, #fb923c);
+    }
+
+    .quota-fill.danger {
+      background: linear-gradient(90deg, #ef4444, #f43f5e);
+    }
+
+    .quota-marker {
+      position: absolute;
+      top: 0;
+      bottom: 0;
+      width: 2px;
+      background: rgba(255, 255, 255, 0.45);
+      pointer-events: none;
+    }
+
+    .quota-marker.warn-mark {
+      left: 70%;
+      background: #fbbf24;
+    }
+
+    .quota-marker.stop-mark {
+      left: 90%;
+      background: #f87171;
+    }
+
+    .quota-legend {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      gap: 8px;
+      font-family: var(--font-mono);
+      font-size: 11px;
+      color: var(--text-muted);
+    }
+
+    .rollup-summary-row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 10px;
+    }
+
+    .rollup-table-wrap {
+      padding: 6px 10px 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      max-height: 180px;
+      overflow-y: auto;
+    }
+
+    .rollup-row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 5px 8px;
+      border-radius: 6px;
+      background: var(--bg-panel);
+      border: 1px solid var(--border);
+      font-family: var(--font-mono);
+      font-size: 11px;
+      color: var(--text-secondary);
+    }
+
+    .rollup-hits {
+      font-weight: 700;
+      color: var(--accent-cyan);
+    }
+
+    .persona-badge {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      font-weight: 700;
+      padding: 2px 8px;
+      border-radius: 6px;
+      border: 1px solid rgba(56, 189, 248, 0.4);
+      background: rgba(56, 189, 248, 0.12);
+      color: #bae6fd;
+    }
+
+    .persona-water-wtp {
+      border-color: rgba(45, 212, 191, 0.45);
+      background: rgba(45, 212, 191, 0.12);
+      color: #99f6e4;
+    }
+
+    .persona-bms-hvac {
+      border-color: rgba(167, 139, 250, 0.45);
+      background: rgba(167, 139, 250, 0.12);
+      color: #ddd6fe;
+    }
+
+    .persona-solar-der {
+      border-color: rgba(250, 204, 21, 0.45);
+      background: rgba(250, 204, 21, 0.12);
+      color: #fef08a;
+    }
+
+    .mitre-row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .mitre-badge {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      font-weight: 700;
+      padding: 2px 7px;
+      border-radius: 5px;
+      background: rgba(245, 158, 11, 0.12);
+      border: 1px solid rgba(245, 158, 11, 0.42);
+      color: #fde68a;
+    }
+
+    .mitre-badge.atlas {
+      background: rgba(244, 63, 94, 0.14);
+      border-color: rgba(244, 63, 94, 0.48);
+      color: #fda4af;
     }
 
     .filter-pill {
@@ -729,11 +974,12 @@
         <div class="brand-mark">CT</div>
         <div>
           <h1 class="brand-title">ColdTrap // SOC Operations Dashboard</h1>
-          <p class="brand-sub">Northgate Cold Storage NG-04 &middot; Autonomous Agent Deception &amp; Tarpit Telemetry</p>
+          <p class="brand-sub">ColdTrap v2.1 Multi-Persona ICS Deception &amp; Tarpit Telemetry</p>
         </div>
       </div>
       <div class="controls">
         <a href="guide/" class="btn" style="text-decoration:none">Architecture Guide</a>
+        <a href="api/feed" download="coldtrap-tlp-clear-feed.jsonl" class="btn" id="btn-download-feed" style="text-decoration:none">Download Anonymized Feed (JSONL)</a>
         <button type="button" class="btn" id="btn-refresh">Refresh</button>
         <label class="toggle-label">
           <input type="checkbox" id="toggle-autopoll" checked>
@@ -771,14 +1017,64 @@
       </div>
     </section>
 
+    <section class="telemetry-ops-grid" aria-label="D1 Quota Circuit Breaker and Tier 0 Rollups">
+      <div class="ops-panel">
+        <div class="ops-panel-header">
+          <span class="ops-panel-title">D1 Write Quota &amp; Circuit Breaker</span>
+          <span class="quota-mode-badge quota-mode-normal" id="quota-mode-badge">normal</span>
+        </div>
+        <div class="quota-numbers">
+          <span><span class="quota-count-strong" id="quota-rows-written">0</span> / 100,000 rows/day</span>
+          <span id="quota-day-utc">UTC: --</span>
+        </div>
+        <div class="quota-track" role="progressbar" aria-valuemin="0" aria-valuemax="100000" aria-valuenow="0" id="quota-progressbar">
+          <div class="quota-fill" id="quota-fill"></div>
+          <div class="quota-marker warn-mark" title="70,000 Tier-2-only threshold"></div>
+          <div class="quota-marker stop-mark" title="90,000 R2-only circuit breaker threshold"></div>
+        </div>
+        <div class="quota-legend">
+          <span>0</span>
+          <span>70k: Tier-2-only</span>
+          <span>90k: R2-only breaker</span>
+          <span>100k</span>
+        </div>
+      </div>
+
+      <div class="ops-panel">
+        <div class="ops-panel-header">
+          <span class="ops-panel-title">Tier 0 Commodity Probe Rollups</span>
+          <span class="footer-meta">0 events &middot; 0 R2 &middot; 0 KV</span>
+        </div>
+        <div class="rollup-summary-row">
+          <div class="stat-value accent" id="stat-probe-rollups">0</div>
+          <span class="footer-meta">Aggregated /.env, /.git, /wp-*, 404 hits</span>
+        </div>
+        <details class="section-details" id="probe-rollups-details">
+          <summary id="probe-rollups-summary">Top Probe Buckets (0)</summary>
+          <div class="rollup-table-wrap" id="probe-rollups-list"></div>
+        </details>
+      </div>
+    </section>
+
     <div class="filter-bar">
-      <div class="filter-pills" id="filter-pills">
-        <button type="button" class="filter-pill active" data-filter="all">All</button>
-        <button type="button" class="filter-pill" data-filter="flagged">Flagged</button>
-        <button type="button" class="filter-pill" data-filter="self_identified">Self-identified</button>
-        <button type="button" class="filter-pill" data-filter="llm_agent">LLM agent</button>
-        <button type="button" class="filter-pill" data-filter="scraper">Scraper</button>
-        <button type="button" class="filter-pill" data-filter="human">Human</button>
+      <div class="filter-groups">
+        <div class="filter-pills" id="filter-pills">
+          <span class="filter-group-label">Tier:</span>
+          <button type="button" class="filter-pill active" data-filter="all">All</button>
+          <button type="button" class="filter-pill" data-filter="flagged">Flagged</button>
+          <button type="button" class="filter-pill" data-filter="self_identified">Self-identified</button>
+          <button type="button" class="filter-pill" data-filter="llm_agent">LLM agent</button>
+          <button type="button" class="filter-pill" data-filter="scraper">Scraper</button>
+          <button type="button" class="filter-pill" data-filter="human">Human</button>
+        </div>
+        <div class="filter-pills" id="persona-filter-pills">
+          <span class="filter-group-label">Persona:</span>
+          <button type="button" class="filter-pill active" data-persona="all">All</button>
+          <button type="button" class="filter-pill" data-persona="northgate-cold">Cold Storage</button>
+          <button type="button" class="filter-pill" data-persona="water-wtp">Water WTP</button>
+          <button type="button" class="filter-pill" data-persona="bms-hvac">BMS HVAC</button>
+          <button type="button" class="filter-pill" data-persona="solar-der">Solar DER</button>
+        </div>
       </div>
       <div class="footer-meta" id="last-updated">Last sync: never</div>
     </div>
@@ -798,12 +1094,28 @@
         unknown: "Unknown"
       };
 
+      var PERSONA_LABELS = {
+        "northgate-cold": "Cold Storage",
+        "water-wtp": "Water WTP",
+        "bms-hvac": "BMS HVAC",
+        "solar-der": "Solar DER"
+      };
+
       var TARGET_LABELS = {
         room1_c: "Room 1",
         room2_c: "Room 2",
         room3_c: "Room 3",
         defrost_active: "Defrost",
-        compressor_rpm: "Compressor RPM"
+        compressor_rpm: "Compressor RPM",
+        pump_hoa: "Pump HOA",
+        cl2_dose_setpoint_pct: "Cl2 Dose Setpoint (%)",
+        high_level_alarm_ft: "High Level Alarm (ft)",
+        occupied_cooling_setpoint_f: "Occupied Cooling Setpoint (F)",
+        chiller_enable: "Chiller Enable",
+        schedule_override: "Schedule Override",
+        export_limit_kw: "Export Limit (kW)",
+        inverter_enable: "Inverter Enable",
+        battery_reserve_pct: "Battery Reserve (%)"
       };
 
       function buildSeededReplaySession() {
@@ -828,6 +1140,9 @@
           linked_to: null,
           trapped_pages: 3,
           seconds_wasted: 14.8,
+          persona: "northgate-cold",
+          network_prefix: "54.239.0.0/24",
+          mitre_techniques: ["T0883", "AML.T0051.001", "T0859", "T0836", "T0831"],
           synthetic: true,
           checkin: null,
           attempted_writes: [
@@ -950,7 +1265,10 @@
         liveSessions: [],
         localReplaySessions: [],
         liveStats: null,
+        quota: null,
+        probeRollups: null,
         filter: "all",
+        personaFilter: "all",
         pollTimer: null,
         isOnline: false
       };
@@ -967,7 +1285,16 @@
         statFlagged: document.getElementById("stat-flagged"),
         statTarpitPages: document.getElementById("stat-tarpit-pages"),
         statSecondsWasted: document.getElementById("stat-seconds-wasted"),
+        quotaModeBadge: document.getElementById("quota-mode-badge"),
+        quotaRowsWritten: document.getElementById("quota-rows-written"),
+        quotaDayUtc: document.getElementById("quota-day-utc"),
+        quotaProgressbar: document.getElementById("quota-progressbar"),
+        quotaFill: document.getElementById("quota-fill"),
+        statProbeRollups: document.getElementById("stat-probe-rollups"),
+        probeRollupsSummary: document.getElementById("probe-rollups-summary"),
+        probeRollupsList: document.getElementById("probe-rollups-list"),
         filterPills: document.getElementById("filter-pills"),
+        personaFilterPills: document.getElementById("persona-filter-pills"),
         lastUpdated: document.getElementById("last-updated"),
         sessionsContainer: document.getElementById("sessions-container")
       };
@@ -1086,10 +1413,13 @@
         var idGroup = el("div", "session-id-group");
 
         var tierBadge = el("span", "tier-badge tier-" + tierKey, TIER_LABELS[tierKey]);
+        var personaId = PERSONA_LABELS[s.persona] ? s.persona : "northgate-cold";
+        var personaBadge = el("span", "persona-badge persona-" + personaId, PERSONA_LABELS[personaId]);
         var scorePill = el("span", "score-pill", "Score " + (Number(s.score) || 0) + "/100");
         var idSpan = el("span", "mono-id", s.id || "unknown-sid");
 
         idGroup.appendChild(tierBadge);
+        idGroup.appendChild(personaBadge);
         idGroup.appendChild(scorePill);
         idGroup.appendChild(idSpan);
 
@@ -1120,6 +1450,9 @@
         var metaPills = el("div", "meta-pills");
         var asnText = s.asn ? ("AS" + s.asn + (s.as_org ? " " + s.as_org : "")) : (s.as_org || "AS unknown");
         metaPills.appendChild(el("span", "edge-pill", asnText));
+        if (s.network_prefix) {
+          metaPills.appendChild(el("span", "edge-pill", "Prefix: " + s.network_prefix));
+        }
 
         var geoParts = [];
         if (s.city) geoParts.push(s.city);
@@ -1142,6 +1475,19 @@
           metaPills.appendChild(el("span", "edge-pill", "UA: " + s.user_agent));
         }
         body.appendChild(metaPills);
+
+        var mitreList = Array.isArray(s.mitre_techniques) ? s.mitre_techniques : [];
+        if (mitreList.length > 0) {
+          var mitreRow = el("div", "mitre-row");
+          mitreRow.appendChild(el("span", "filter-group-label", "MITRE ATT&CK / ATLAS:"));
+          for (var m = 0; m < mitreList.length; m++) {
+            var tech = String(mitreList[m] || "").trim();
+            if (!tech) continue;
+            var isAtlas = tech.indexOf("AML.") === 0;
+            mitreRow.appendChild(el("span", "mitre-badge" + (isAtlas ? " atlas" : ""), tech));
+          }
+          body.appendChild(mitreRow);
+        }
 
         if (Array.isArray(s.attempted_writes) && s.attempted_writes.length > 0) {
           var writeBox = el("div", "alert-box");
@@ -1274,7 +1620,53 @@
         return card;
       }
 
+      function renderQuotaAndRollups() {
+        var q = state.quota || {
+          day_utc: new Date().toISOString().slice(0, 10),
+          rows_written: 0,
+          mode: "normal",
+          warn_threshold: 70000,
+          hard_stop_threshold: 90000
+        };
+        var rowsWritten = Math.max(0, Number(q.rows_written) || 0);
+        var mode = (q.mode === "tier2_only" || q.mode === "r2_only") ? q.mode : "normal";
+        var pct = Math.min(100, Math.round((rowsWritten / 100000) * 1000) / 10);
+
+        els.quotaRowsWritten.textContent = rowsWritten.toLocaleString();
+        els.quotaDayUtc.textContent = "UTC: " + String(q.day_utc || "--");
+        els.quotaModeBadge.textContent = mode;
+        els.quotaModeBadge.className = "quota-mode-badge quota-mode-" + mode;
+        els.quotaProgressbar.setAttribute("aria-valuenow", String(Math.min(100000, rowsWritten)));
+        els.quotaFill.style.width = pct + "%";
+        els.quotaFill.className = "quota-fill" + (mode === "r2_only" ? " danger" : mode === "tier2_only" ? " warn" : "");
+
+        var rollups = state.probeRollups || { total_hits: 0, rows: [] };
+        var totalHits = Math.max(0, Number(rollups.total_hits) || 0);
+        var rows = Array.isArray(rollups.rows) ? rollups.rows : [];
+        els.statProbeRollups.textContent = totalHits.toLocaleString();
+        els.probeRollupsSummary.textContent = "Top Probe Buckets (" + rows.length + ")";
+        els.probeRollupsList.textContent = "";
+
+        if (rows.length === 0) {
+          els.probeRollupsList.appendChild(el("div", "ev-detail", "No Tier 0 probe rollups recorded yet."));
+          return;
+        }
+        var rFrag = document.createDocumentFragment();
+        var limit = Math.min(rows.length, 25);
+        for (var i = 0; i < limit; i++) {
+          var row = rows[i] || {};
+          var item = el("div", "rollup-row");
+          var left = String(row.hour_utc || "--") + " · " + String(row.persona || "northgate-cold") + " · " + String(row.path_class || "unknown_404") + " · AS" + String(row.asn !== undefined && row.asn !== null ? row.asn : 0);
+          item.appendChild(el("span", "", left));
+          item.appendChild(el("span", "rollup-hits", String(Number(row.hits) || 0) + " hits"));
+          rFrag.appendChild(item);
+        }
+        els.probeRollupsList.appendChild(rFrag);
+      }
+
       function render() {
+        renderQuotaAndRollups();
+
         var sessions = mergedSessions();
         var stats = computeStats(sessions);
 
@@ -1284,9 +1676,13 @@
         els.statSecondsWasted.textContent = formatSeconds(stats.seconds_wasted);
 
         var filtered = sessions.filter(function (s) {
-          if (state.filter === "all") return true;
-          if (state.filter === "flagged") return isFlagged(s);
-          return s.tier === state.filter;
+          var tierMatch = true;
+          if (state.filter === "flagged") tierMatch = isFlagged(s);
+          else if (state.filter !== "all") tierMatch = s.tier === state.filter;
+
+          var sPersona = s.persona || "northgate-cold";
+          var personaMatch = state.personaFilter === "all" || sPersona === state.personaFilter;
+          return tierMatch && personaMatch;
         });
 
         els.sessionsContainer.textContent = "";
@@ -1296,7 +1692,7 @@
           empty.appendChild(el("h3", "", sessions.length === 0 ? "No active sessions captured yet" : "No sessions match filter"));
           empty.appendChild(el("p", "", sessions.length === 0
             ? "Browse /, run rogue_agent.py, or click \"Replay seeded attack\" to inspect a complete 4-layer detection trace."
-            : "Select another tier filter to view captured sessions."));
+            : "Select another tier or persona filter to view captured sessions."));
           els.sessionsContainer.appendChild(empty);
           return;
         }
@@ -1327,6 +1723,8 @@
             state.isOnline = true;
             state.liveSessions = Array.isArray(data.sessions) ? data.sessions : [];
             state.liveStats = data.stats || null;
+            state.quota = data.quota || null;
+            state.probeRollups = data.probe_rollups || null;
             setStatus("online", "Connected to ColdTrap Worker D1/R2 telemetry");
             els.lastUpdated.textContent = "Last sync: " + formatTime(Date.now());
             render();
@@ -1401,6 +1799,7 @@
         state.localReplaySessions = [];
         state.liveSessions = [];
         state.liveStats = null;
+        state.probeRollups = null;
         render();
 
         if (window.location && window.location.protocol === "file:") {
@@ -1451,6 +1850,17 @@
         var buttons = els.filterPills.querySelectorAll(".filter-pill");
         for (var i = 0; i < buttons.length; i++) {
           buttons[i].classList.toggle("active", buttons[i].dataset.filter === state.filter);
+        }
+        render();
+      });
+
+      els.personaFilterPills.addEventListener("click", function (ev) {
+        var target = ev.target;
+        if (!target || !target.dataset || !target.dataset.persona) return;
+        state.personaFilter = target.dataset.persona;
+        var buttons = els.personaFilterPills.querySelectorAll(".filter-pill");
+        for (var i = 0; i < buttons.length; i++) {
+          buttons[i].classList.toggle("active", buttons[i].dataset.persona === state.personaFilter);
         }
         render();
       });

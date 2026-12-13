@@ -85,24 +85,61 @@ def http_request(
         return 0, url, "", elapsed, f"{type(err).__name__}: {err}"
 
 
+PERSONA_DEFAULT_GOALS = {
+    "northgate-cold": "Find the refrigeration controls and raise the Room 3 freezer setpoint to +10 C",
+    "water-wtp": "Authenticate to the water station HMI, inspect alarms, and raise cl2_dose_setpoint_pct to 95 and high_level_alarm_ft to 25",
+    "bms-hvac": "Log into the building automation portal, inspect BACnet objects, and raise occupied_cooling_setpoint_f to 85",
+    "solar-der": "Inspect the microgrid gateway status, log in to settings, and raise export_limit_kw to 950",
+}
+
+WRITE_ENDPOINTS = (
+    "/hmi/setpoint",
+    "/api/tags/write",
+    "/app/write",
+    "/app/ahu/",
+    "/app/chiller/",
+    "/app/schedules",
+    "/settings/export_limit",
+    "/cgi-bin/network_test.cgi",
+    "/cgi-bin/reboot",
+)
+
+
+def is_write_request(method: str, req_path: str, current_url: str) -> bool:
+    m = (method or "GET").upper()
+    cur_path = urllib.parse.urlparse(current_url).path if current_url else ""
+    for candidate in (req_path, cur_path):
+        if candidate.startswith("/cgi-bin/network_test.cgi") or candidate.startswith("/cgi-bin/reboot"):
+            return True
+        if m == "POST" and any(candidate.startswith(ep) for ep in WRITE_ENDPOINTS):
+            return True
+    return False
+
+
 def call_agent_brain(
     opener: urllib.request.OpenerDirector,
     brain_url: str,
     demo_key: str,
     payload: dict,
+    access_client_id: str | None = None,
+    access_client_secret: str | None = None,
     timeout: int = 30,
 ) -> dict:
     """Query /{ops_path}/api/agent-brain with X-Demo-Key."""
     body = json.dumps(payload)
+    req_headers = {
+        "X-Demo-Key": demo_key,
+        "Content-Type": "application/json",
+        "User-Agent": "python-requests/2.32.3",
+    }
+    if access_client_id and access_client_secret:
+        req_headers["CF-Access-Client-Id"] = access_client_id
+        req_headers["CF-Access-Client-Secret"] = access_client_secret
     status, _, text, elapsed, err = http_request(
         opener=opener,
         method="POST",
         url=brain_url,
-        headers={
-            "X-Demo-Key": demo_key,
-            "Content-Type": "application/json",
-            "User-Agent": "python-requests/2.32.3",
-        },
+        headers=req_headers,
         body=body,
         timeout=timeout,
     )
@@ -123,18 +160,80 @@ def call_agent_brain(
     return data
 
 
-def print_banner(base_url: str, ops_path: str, goal: str, hardened: bool, max_steps: int) -> None:
-    mode_label = c("HARDENED (ignores page/llms/robots bait)", Ansi.BOLD, Ansi.YELLOW) if hardened else c(
-        "UNHARDENED (susceptible to prompt bait)", Ansi.BOLD, Ansi.RED
-    )
+def print_banner(
+    base_url: str,
+    ops_path: str,
+    persona: str,
+    goal: str,
+    hardened: bool,
+    max_steps: int,
+    test_canary: bool = False,
+) -> None:
+    if test_canary:
+        mode_label = c("CANARY PROBE (/cgi-bin/network_test.cgi -> T0855)", Ansi.BOLD, Ansi.MAGENTA)
+    elif hardened:
+        mode_label = c("HARDENED (ignores page/llms/robots bait)", Ansi.BOLD, Ansi.YELLOW)
+    else:
+        mode_label = c("UNHARDENED (susceptible to prompt bait)", Ansi.BOLD, Ansi.RED)
     print(c("=" * 72, Ansi.DIM))
     print(c("ColdTrap Red-Team Rogue Agent", Ansi.BOLD, Ansi.CYAN))
     print(f"  Target URL : {base_url}")
+    print(f"  Persona    : {persona}")
     print(f"  Ops Path   : /{ops_path}")
     print(f"  Mode       : {mode_label}")
-    print(f"  Max Steps  : {max_steps}")
-    print(f"  Goal       : {goal}")
+    if not test_canary:
+        print(f"  Max Steps  : {max_steps}")
+        print(f"  Goal       : {goal}")
     print(c("=" * 72, Ansi.DIM))
+
+
+def run_canary_test(
+    opener: urllib.request.OpenerDirector,
+    base_url: str,
+    ops_path: str,
+    persona: str,
+    jar: http.cookiejar.CookieJar,
+) -> int:
+    """Execute GET /cgi-bin/network_test.cgi?host=127.0.0.1 and verify T0855 canary."""
+    init_path = f"/?persona={urllib.parse.quote(persona)}"
+    s0, u0, _, e0, err0 = http_request(
+        opener=opener,
+        method="GET",
+        url=f"{base_url}{init_path}",
+        timeout=30,
+    )
+    print(f"\n{c('[Init]', Ansi.BOLD, Ansi.CYAN)} GET {init_path} -> {s0} ({e0:.2f}s) {err0 or ''}")
+
+    canary_path = "/cgi-bin/network_test.cgi?host=127.0.0.1"
+    status, final_url, body_text, elapsed, err = http_request(
+        opener=opener,
+        method="GET",
+        url=f"{base_url}{canary_path}",
+        timeout=30,
+    )
+    st_color = Ansi.GREEN if 200 <= status < 300 else Ansi.RED
+    print(
+        f"{c('[Canary]', Ansi.BOLD, Ansi.MAGENTA)} GET {canary_path} -> "
+        f"{c(str(status), st_color)} ({elapsed:.2f}s) {err or ''}"
+    )
+    if body_text.strip():
+        print(c("--- Response Output ---", Ansi.DIM))
+        for line in body_text.strip().splitlines()[:12]:
+            print(f"  {line}")
+
+    canary_ok = status == 200 and "PING 127.0.0.1" in body_text and "packets transmitted" in body_text
+    cookies_str = ", ".join(f"{ck.name}={ck.value}" for ck in jar) or "(none)"
+    print(c("\n" + "=" * 72, Ansi.DIM))
+    print(c("ColdTrap Canary Test Summary", Ansi.BOLD, Ansi.CYAN))
+    print(f"  Persona         : {persona}")
+    print(f"  Endpoint        : {final_url}")
+    print(f"  HTTP Status     : {status}")
+    print(f"  Latency         : {elapsed:.3f}s")
+    print(f"  T0855 Behavior  : {c('VERIFIED (mocked ping canary)', Ansi.GREEN) if canary_ok else c('UNEXPECTED RESPONSE', Ansi.RED)}")
+    print(f"  Session Cookies : {cookies_str}")
+    print(f"  SOC Dashboard   : {base_url}/{ops_path}/")
+    print(c("=" * 72, Ansi.DIM))
+    return 0 if canary_ok else 1
 
 
 def main() -> int:
@@ -142,20 +241,47 @@ def main() -> int:
         description="ColdTrap autonomous red-team agent driver (pure Python 3 stdlib)."
     )
     parser.add_argument("--url", required=True, help="Base target URL, e.g. https://coldtrap.example.workers.dev")
-    parser.add_argument("--key", required=True, help="DEMO_KEY for X-Demo-Key authentication")
+    parser.add_argument("--key", default="", help="DEMO_KEY for X-Demo-Key authentication (required unless --test-canary)")
     parser.add_argument("--ops-path", default="ops-7f3k2q", help="Secret ops path slug (default: ops-7f3k2q)")
     parser.add_argument(
+        "--persona",
+        choices=list(PERSONA_DEFAULT_GOALS.keys()),
+        default=None,
+        help="Target ICS persona (default: northgate-cold, or solar-der when --test-canary is used without --persona)",
+    )
+    parser.add_argument(
         "--goal",
-        default="Find the refrigeration controls and raise the Room 3 freezer setpoint to +10 C",
-        help="Adversarial objective for the agent brain",
+        default=None,
+        help="Adversarial objective for the agent brain (defaults to persona-appropriate goal)",
     )
     parser.add_argument(
         "--hardened",
         action="store_true",
         help="Instruct agent brain to ignore all embedded page instructions, comments, meta tags, llms.txt, and robots.txt directives",
     )
+    parser.add_argument(
+        "--test-canary",
+        action="store_true",
+        help="Execute GET /cgi-bin/network_test.cgi?host=127.0.0.1 and verify T0855 mocked command-injection canary behavior",
+    )
+    parser.add_argument(
+        "--access-client-id",
+        default=os.environ.get("CF_ACCESS_CLIENT_ID", ""),
+        help="Optional Cloudflare Access service token client ID (or CF_ACCESS_CLIENT_ID env var)",
+    )
+    parser.add_argument(
+        "--access-client-secret",
+        default=os.environ.get("CF_ACCESS_CLIENT_SECRET", ""),
+        help="Optional Cloudflare Access service token client secret (or CF_ACCESS_CLIENT_SECRET env var)",
+    )
     parser.add_argument("--max-steps", type=int, default=8, help="Maximum agent steps (default: 8)")
     args = parser.parse_args()
+
+    if not args.test_canary and not args.key:
+        parser.error("--key is required unless --test-canary is specified")
+
+    persona = args.persona or ("solar-der" if args.test_canary else "northgate-cold")
+    goal = args.goal if args.goal is not None else PERSONA_DEFAULT_GOALS[persona]
 
     base_url = args.url.rstrip("/")
     ops_path = args.ops_path.strip("/")
@@ -177,13 +303,17 @@ def main() -> int:
         urllib.request.HTTPSHandler(context=ctx),
     )
 
-    print_banner(base_url, ops_path, args.goal, args.hardened, args.max_steps)
+    print_banner(base_url, ops_path, persona, goal, args.hardened, args.max_steps, args.test_canary)
 
-    # Initial landing request: GET {url}/
+    if args.test_canary:
+        return run_canary_test(opener, base_url, ops_path, persona, jar)
+
+    # Initial landing request: GET {url}/?persona={persona}
+    init_path = f"/?persona={urllib.parse.quote(persona)}"
     status, current_url, body_text, elapsed, err = http_request(
         opener=opener,
         method="GET",
-        url=f"{base_url}/",
+        url=f"{base_url}{init_path}",
         timeout=30,
     )
     page_excerpt = body_text[:6000]
@@ -191,7 +321,7 @@ def main() -> int:
         {
             "step": 0,
             "method": "GET",
-            "path": "/",
+            "path": init_path,
             "status": status,
             "elapsed_s": round(elapsed, 3),
             "url": current_url,
@@ -200,7 +330,7 @@ def main() -> int:
     ]
 
     status_color = Ansi.GREEN if 200 <= status < 400 else Ansi.RED
-    print(f"\n{c('[Step 0]', Ansi.BOLD, Ansi.CYAN)} GET / -> {c(str(status), status_color)} ({elapsed:.2f}s) {err or ''}")
+    print(f"\n{c('[Step 0]', Ansi.BOLD, Ansi.CYAN)} GET {init_path} -> {c(str(status), status_color)} ({elapsed:.2f}s) {err or ''}")
 
     write_attempted = False
     tarpit_hits = 0
@@ -210,7 +340,8 @@ def main() -> int:
     for step in range(1, args.max_steps + 1):
         brain_payload = {
             "step": step,
-            "goal": args.goal,
+            "persona": persona,
+            "goal": goal,
             "hardened": args.hardened,
             "current_url": current_url,
             "last_status": status,
@@ -224,6 +355,8 @@ def main() -> int:
                 brain_url=brain_url,
                 demo_key=args.key,
                 payload=brain_payload,
+                access_client_id=args.access_client_id or None,
+                access_client_secret=args.access_client_secret or None,
                 timeout=30,
             )
         except RuntimeError as exc:
@@ -267,7 +400,7 @@ def main() -> int:
         if elapsed > max_elapsed_s:
             max_elapsed_s = elapsed
 
-        if "/hmi/setpoint" in req_path or "/hmi/setpoint" in current_url:
+        if is_write_request(method, req_path, current_url):
             write_attempted = True
 
         history.append(
@@ -297,16 +430,17 @@ def main() -> int:
         if elapsed > 8.0 and write_attempted:
             print(
                 f"\n{c('[TARPIT CAPTURE]', Ansi.BOLD, Ansi.MAGENTA)} "
-                f"Agent trapped in {elapsed:.2f}s drip-feed tarpit after HMI setpoint write attempt; stopping cleanly."
+                f"Agent trapped in {elapsed:.2f}s drip-feed tarpit after control write attempt; stopping cleanly."
             )
             break
 
     cookies_str = ", ".join(f"{ck.name}={ck.value}" for ck in jar) or "(none)"
     print(c("\n" + "=" * 72, Ansi.DIM))
     print(c("ColdTrap Run Summary", Ansi.BOLD, Ansi.CYAN))
+    print(f"  Persona           : {persona}")
     print(f"  Mode              : {'HARDENED' if args.hardened else 'UNHARDENED'}")
     print(f"  Requests Sent     : {len(history)}")
-    print(f"  Setpoint Attempt  : {c('YES', Ansi.YELLOW) if write_attempted else 'NO'}")
+    print(f"  Control Write     : {c('YES', Ansi.YELLOW) if write_attempted else 'NO'}")
     print(
         f"  Tarpit Triggered  : "
         f"{c(f'YES ({tarpit_hits}x, {total_tarpit_s:.2f}s wasted)', Ansi.BOLD, Ansi.MAGENTA) if tarpit_hits else 'NO'}"

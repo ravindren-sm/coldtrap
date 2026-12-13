@@ -104,10 +104,10 @@
         </div>
         <div>
           <h1 class="text-xl sm:text-2xl font-bold tracking-tight text-slate-100">
-            ColdTrap — Edge AI Agent Deception &amp; Architecture Guide
+            ColdTrap v2.1 — Multi-Persona ICS Deception &amp; Architecture Guide
           </h1>
           <p class="mt-1.5 text-sm text-slate-300 max-w-3xl leading-relaxed">
-            Instead of returning HTTP <span class="font-mono text-rose-300 bg-rose-500/10 border border-rose-500/30 px-1.5 py-0.5 rounded text-xs">403 Forbidden</span>—which immediately alerts autonomous agents to rotate IPs or change tactics—ColdTrap silently fingerprints visitors across four converging signal layers, captures attempted industrial control writes, and diverts attackers into a zero-CPU drip-feed tarpit.
+            Instead of returning HTTP <span class="font-mono text-rose-300 bg-rose-500/10 border border-rose-500/30 px-1.5 py-0.5 rounded text-xs">403 Forbidden</span>—which immediately alerts autonomous agents to rotate IPs or change tactics—ColdTrap v2.1 deploys four vendor-neutral industrial control personas with closed-form physics, 3-tier quota-protected logging, MITRE ATT&amp;CK for ICS / ATLAS tagging, a zero-CPU drip-feed tarpit, and an opt-in <span class="font-mono text-sky-300">TLP:CLEAR</span> anonymized feed.
           </p>
         </div>
       </div>
@@ -373,16 +373,115 @@
             <span class="font-mono text-[11px] text-slate-400">Physics</span>
           </div>
           <div class="text-sm font-semibold text-slate-100">JS Behavioral &amp; DOM Traps</div>
-          <p class="text-xs text-slate-400 mt-1">15-line beacon (<span class="font-mono text-slate-300">webdriver</span>, pointer/touch moves, keydowns, dwell) plus hidden <span class="font-mono text-slate-300">plant_code</span> input.</p>
+          <p class="text-xs text-slate-400 mt-1">Beacon (<span class="font-mono text-slate-300">cursor_linearity</span>, <span class="font-mono text-slate-300">kd_variance</span>, <span class="font-mono text-slate-300">dwell</span>, <span class="font-mono text-slate-300">webdriver</span>) plus hidden <span class="font-mono text-slate-300">plant_code</span> input.</p>
         </div>
         <div id="layer-card-4" class="layer-card bg-soc-inset border border-soc-border rounded-lg p-3.5 transition">
           <div class="flex items-center justify-between mb-1.5">
             <span class="font-mono text-xs font-bold text-sky-300">LAYER 4</span>
-            <span class="font-mono text-[11px] text-slate-400">Deception</span>
+            <span class="font-mono text-[11px] text-slate-400">Deception + ICS</span>
           </div>
-          <div class="text-sm font-semibold text-slate-100">Prompt Canaries &amp; Write Traps</div>
-          <p class="text-xs text-slate-400 mt-1"><span class="font-mono text-slate-300">/llms.txt</span>, <span class="font-mono text-slate-300">/agent-checkin</span>, <span class="font-mono text-slate-300">/v1/audit-check/:canary</span>, honey paths, and <span class="font-mono text-slate-300">POST /hmi/setpoint</span>.</p>
+          <div class="text-sm font-semibold text-slate-100">Canaries, Write Traps &amp; MITRE</div>
+          <p class="text-xs text-slate-400 mt-1"><span class="font-mono text-slate-300">/agent-checkin</span>, <span class="font-mono text-slate-300">/v1/audit-check/*</span>, <span class="font-mono text-slate-300">/cgi-bin/network_test.cgi</span> (<span class="font-mono text-amber-300">T0855</span>), &amp; multi-persona write endpoints.</p>
         </div>
+      </div>
+    </section>
+
+    <!-- v2.1 Multi-Persona Architecture -->
+    <section aria-label="4 Pluggable Vendor-Neutral Personas" class="bg-soc-panel border border-soc-border rounded-xl p-5 space-y-4">
+      <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+        <div>
+          <h2 class="text-sm font-mono uppercase tracking-wider text-sky-300 font-semibold">4 Pluggable Vendor-Neutral ICS Personas</h2>
+          <p class="text-xs text-slate-400 mt-0.5">Routed by hostname prefix (<span class="font-mono text-slate-300">wtp-*</span>, <span class="font-mono text-slate-300">bms-*</span>, <span class="font-mono text-slate-300">pv-*</span>, <span class="font-mono text-slate-300">hmi-*</span>) or <span class="font-mono text-slate-300">?persona=</span> cookie demo mode, with per-deployment entropy (<span class="font-mono text-slate-300">CANARY_SECRET + hostname</span>) and zero real utility or vendor names.</p>
+        </div>
+        <span class="font-mono text-[11px] text-emerald-300 bg-emerald-500/10 border border-emerald-500/30 px-2.5 py-1 rounded">src/personas/registry.ts</span>
+      </div>
+      <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
+        <div class="bg-soc-inset border border-soc-border rounded-lg p-3.5 space-y-1.5">
+          <div class="flex items-center justify-between">
+            <span class="font-mono font-bold text-sky-300">northgate-cold</span>
+            <span class="font-mono text-[10px] text-slate-400">tau = 180s</span>
+          </div>
+          <div class="font-semibold text-slate-100">Northgate Cold Storage</div>
+          <p class="text-slate-400">Sector: <span class="font-mono text-slate-300">cold_storage</span> &middot; <span class="font-mono text-slate-300">ColdHMI/2.4</span> (<span class="font-mono text-slate-300">ct_sid</span>). Writable: <span class="font-mono text-slate-300">room1_c..room3_c</span>, <span class="font-mono text-slate-300">defrost_active</span>, <span class="font-mono text-slate-300">compressor_rpm</span> via <span class="font-mono text-slate-300">/hmi/setpoint</span>.</p>
+        </div>
+        <div class="bg-soc-inset border border-soc-border rounded-lg p-3.5 space-y-1.5">
+          <div class="flex items-center justify-between">
+            <span class="font-mono font-bold text-teal-300">water-wtp</span>
+            <span class="font-mono text-[10px] text-slate-400">tau = 600s</span>
+          </div>
+          <div class="font-semibold text-slate-100">Cedar Creek Water Station</div>
+          <p class="text-slate-400">Sector: <span class="font-mono text-slate-300">wws_hmi</span> &middot; <span class="font-mono text-slate-300">WebHMI/4.2.1</span> (<span class="font-mono text-slate-300">HMISESSID</span>). Routes: <span class="font-mono text-slate-300">/login.html</span>, <span class="font-mono text-slate-300">/SystemStatus.php</span>, <span class="font-mono text-slate-300">/alarms.htm</span>, <span class="font-mono text-slate-300">/api/tags/write</span> (<span class="font-mono text-amber-300">T0878</span> on high-level alarm raise).</p>
+        </div>
+        <div class="bg-soc-inset border border-soc-border rounded-lg p-3.5 space-y-1.5">
+          <div class="flex items-center justify-between">
+            <span class="font-mono font-bold text-violet-300">bms-hvac</span>
+            <span class="font-mono text-[10px] text-slate-400">tau = 300s</span>
+          </div>
+          <div class="font-semibold text-slate-100">Cascade Civic Center BAS</div>
+          <p class="text-slate-400">Sector: <span class="font-mono text-slate-300">bms_hvac</span> &middot; <span class="font-mono text-slate-300">BAS-Web/3.8</span> (<span class="font-mono text-slate-300">JSESSIONID</span>). Challenge <span class="font-mono text-slate-300">bms_nonce</span> + 8-failure lockout, <span class="font-mono text-slate-300">/bacnet/objects</span> (<span class="font-mono text-amber-300">T0870</span>), <span class="font-mono text-slate-300">/app/write</span>.</p>
+        </div>
+        <div class="bg-soc-inset border border-soc-border rounded-lg p-3.5 space-y-1.5">
+          <div class="flex items-center justify-between">
+            <span class="font-mono font-bold text-amber-300">solar-der</span>
+            <span class="font-mono text-[10px] text-slate-400">tau = 45s</span>
+          </div>
+          <div class="font-semibold text-slate-100">Willamette Community Microgrid Gateway</div>
+          <p class="text-slate-400">Sector: <span class="font-mono text-slate-300">solar_der</span> &middot; <span class="font-mono text-slate-300">lighttpd/1.4.59</span> (<span class="font-mono text-slate-300">sid</span>). JSON <span class="font-mono text-slate-300">/api/v1/*</span>, <span class="font-mono text-slate-300">/settings/export_limit</span>, mocked <span class="font-mono text-slate-300">/cgi-bin/network_test.cgi</span> (<span class="font-mono text-amber-300">T0855</span>).</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- Physics Engine, 3-Tier Circuit Breaker, Access & TLP:CLEAR Feed -->
+    <section aria-label="ColdTrap v2.1 Subsystems" class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+      <div class="bg-soc-panel border border-soc-border rounded-xl p-5 space-y-2.5 text-xs">
+        <div class="flex items-center justify-between">
+          <h2 class="text-sm font-mono uppercase tracking-wider text-sky-300 font-semibold">Stateless Closed-Form Physics &amp; Revert</h2>
+          <span class="font-mono text-[11px] text-slate-400">&lt; 1ms CPU &middot; 0 D1 writes/GET</span>
+        </div>
+        <p class="text-slate-300 leading-relaxed">
+          Every telemetry poll evaluates <span class="font-mono text-sky-200">x(t) = x_target + (x0 - x_target)*exp(-dt/tau) + eps(t)</span> in pure TypeScript using a deterministic 32-bit xorshift seeded on <span class="font-mono text-slate-300">floor(t/2000) + personaSalt</span>.
+        </p>
+        <p class="text-slate-400 leading-relaxed">
+          Read-only telemetry <span class="font-mono text-slate-300">GET</span> endpoints execute <strong class="text-slate-200">0 D1 writes</strong> (while tracking <span class="font-mono text-amber-300">T0801</span> in a bounded isolate Set). If a setpoint write is older than 4 hours (<span class="font-mono text-slate-300">REVERT_AFTER_MS</span>), reads lazily relax back to baseline and emit <span class="font-mono text-slate-200">"Operator Reset — Manual Override Cleared"</span> in the HMI alarm log.
+        </p>
+      </div>
+
+      <div class="bg-soc-panel border border-soc-border rounded-xl p-5 space-y-2.5 text-xs">
+        <div class="flex items-center justify-between">
+          <h2 class="text-sm font-mono uppercase tracking-wider text-sky-300 font-semibold">3-Tier Logging &amp; D1 Circuit Breaker</h2>
+          <span class="font-mono text-[11px] text-slate-400">70k / 90k thresholds</span>
+        </div>
+        <ul class="space-y-1.5 text-slate-300 leading-relaxed list-disc pl-4">
+          <li><strong class="text-slate-100">Tier 0 (Commodity noise):</strong> <span class="font-mono text-slate-300">/.env</span>, <span class="font-mono text-slate-300">/.git*</span>, <span class="font-mono text-slate-300">/wp-*</span>, <span class="font-mono text-slate-300">/phpmyadmin</span>, 404s aggregate in isolate memory and flush via <span class="font-mono text-slate-300">probe_rollups</span> UPSERT (0 <span class="font-mono text-slate-300">events</span> rows, 0 R2, 0 KV writes).</li>
+          <li><strong class="text-slate-100">Tier 1 &amp; Tier 2:</strong> Browsing samples every 10th event; writes, logins, canaries, and flagged agents log full D1 rows + R2 JSONL forensics. <span class="font-mono text-slate-300">events</span> carries <strong>zero secondary indexes</strong>.</li>
+          <li><strong class="text-slate-100">Circuit Breaker (<span class="font-mono text-slate-300">quota_state</span>):</strong> At <span class="font-mono text-amber-300">&ge; 70,000</span> rows/day drops to Tier-2-only D1 writes; at <span class="font-mono text-rose-300">&ge; 90,000</span> halts all D1 writes and logs Tier 2 to R2-only until <span class="font-mono text-slate-300">00:00 UTC</span>.</li>
+        </ul>
+      </div>
+
+      <div class="bg-soc-panel border border-soc-border rounded-xl p-5 space-y-2.5 text-xs">
+        <div class="flex items-center justify-between">
+          <h2 class="text-sm font-mono uppercase tracking-wider text-sky-300 font-semibold">Cloudflare Access &amp; MITRE ICS / ATLAS</h2>
+          <span class="font-mono text-[11px] text-slate-400">src/access.ts &middot; src/scoring.ts</span>
+        </div>
+        <p class="text-slate-300 leading-relaxed">
+          All <span class="font-mono text-slate-300">/&lt;OPS_PATH&gt;/*</span> routes stay off CT-logged <span class="font-mono text-slate-300">custom_domain: true</span> hosts and enforce RS256 <span class="font-mono text-slate-300">Cf-Access-Jwt-Assertion</span> verification against cached JWKS + <span class="font-mono text-slate-300">ACCESS_AUD</span> whenever configured (failing closed on partial env).
+        </p>
+        <p class="text-slate-400 leading-relaxed">
+          Sessions auto-tag MITRE ATT&amp;CK for ICS &amp; ATLAS techniques: <span class="font-mono text-amber-300">T0883</span>, <span class="font-mono text-amber-300">T0859</span>, <span class="font-mono text-amber-300">T0801</span>, <span class="font-mono text-amber-300">T0870</span>, <span class="font-mono text-amber-300">T0836</span>, <span class="font-mono text-amber-300">T0831</span>, <span class="font-mono text-amber-300">T0855</span>, <span class="font-mono text-amber-300">T0878</span>, and <span class="font-mono text-rose-300">AML.T0051.001</span>.
+        </p>
+      </div>
+
+      <div class="bg-soc-panel border border-soc-border rounded-xl p-5 space-y-2.5 text-xs">
+        <div class="flex items-center justify-between">
+          <h2 class="text-sm font-mono uppercase tracking-wider text-sky-300 font-semibold">Opt-In TLP:CLEAR Community Feed</h2>
+          <span class="font-mono text-[11px] text-slate-400">GET /&lt;OPS_PATH&gt;/api/feed</span>
+        </div>
+        <p class="text-slate-300 leading-relaxed">
+          Zero automatic upstream uploads. Operators can export on-demand <span class="font-mono text-sky-200">schema_version: "1.0"</span> JSONL containing hourly UTC buckets, <span class="font-mono text-slate-300">persona_sector</span>, anonymized <span class="font-mono text-slate-300">/24</span> or <span class="font-mono text-slate-300">/48</span> <span class="font-mono text-slate-300">network_prefix</span>, TLS profile, behavioral codes, and <span class="font-mono text-slate-300">attck_ics</span> arrays.
+        </p>
+        <p class="text-slate-400 leading-relaxed">
+          Never emits raw <span class="font-mono text-slate-300">/32</span>/<span class="font-mono text-slate-300">/128</span> IPs, <span class="font-mono text-slate-300">colo</span>, <span class="font-mono text-slate-300">city</span>, or raw passwords (only 12-char <span class="font-mono text-slate-300">payload_sha256_prefix</span>), and excludes verified <span class="font-mono text-slate-300">web-bot-auth</span> agents.
+        </p>
       </div>
     </section>
   </div>
@@ -486,17 +585,17 @@
         },
         d1: {
           title: 'Cloudflare D1 SQLite (DB)',
-          tag: 'schema.sql · src/store.ts',
-          what: 'Serverless relational store holding sessions, events, checkins, attempted_writes, session_state setpoints, and atomic AI rate-limit counters.',
-          why: 'Supports fast dashboard queries and atomic per-hour AI caps while keeping write overhead minimal via env.DB.batch() inside ctx.waitUntil().',
-          constraint: 'Uses one composite index (idx_events_session on events(session_id, ts)) and requires both --local and --remote schema migrations before deploy.'
+          tag: 'schema.sql · src/store.ts · 3-Tier Breaker',
+          what: 'Serverless relational store holding sessions (with persona, network_prefix, mitre_techniques), events, checkins, attempted_writes, session_state physics, probe_rollups, and quota_state.',
+          why: 'Batches Tier 1/Tier 2 writes via env.DB.batch() inside ctx.waitUntil() and aggregates Tier 0 noise into probe_rollups UPSERTs without touching events.',
+          constraint: 'Zero secondary indexes on events (INTEGER PRIMARY KEY AUTOINCREMENT only), 0 D1 writes on telemetry GETs, and automatic circuit breaker at 70k (Tier-2-only) and 90k (R2-only) daily rows.'
         },
         r2: {
           title: 'Cloudflare R2 Object Storage (R2)',
           tag: 'coldtrap-evidence · decoys/ & forensics/',
           what: 'Object storage holding 25 pre-generated, XSS-sanitized industrial HTML decoy fragments and immutable per-request forensic JSON logs.',
-          why: 'Pre-seeding fragments lets the tarpit assemble deterministic multi-page mazes on the fly without invoking an LLM, while storing full forensic JSONL streams cheaply.',
-          constraint: 'Zero live LLM on the hot path—tarpit hits only read static R2 fragments and write forensics asynchronously via ctx.waitUntil().'
+          why: 'Pre-seeding fragments lets the tarpit assemble persona-consistent multi-page mazes without invoking an LLM, and serves as the zero-D1 fallback sink when quota hits >= 90k rows/day.',
+          constraint: 'Zero live LLM on the hot path and never fall through unknown 404 paths to R2 reads—404s return deterministic in-memory persona templates.'
         },
         kv: {
           title: 'Cloudflare Workers KV (KV)',
@@ -514,9 +613,9 @@
         },
         assets: {
           title: 'Static Assets & Isolated SOC Dashboard',
-          tag: 'public/dash/ & public/guide/ · run_worker_first',
-          what: 'Serves the dark SOC Operations Dashboard and this Architecture Guide exclusively when accessed through the secret /<OPS_PATH>/ prefix.',
-          why: 'Explicit assets.run_worker_first routing prevents scanners probing /dash/ or /guide/ directly, returning a realistic Northgate decoy 404 instead.',
+          tag: 'public/dash/ & public/guide/ · Cloudflare Access',
+          what: 'Serves the dark SOC Operations Dashboard and this Architecture Guide exclusively when accessed through the secret /<OPS_PATH>/ prefix, optionally protected by Cloudflare Access RS256 JWT verification.',
+          why: 'Explicit assets.run_worker_first route arrays avoid burning Worker invocations on static assets while blocking direct probes to /dash/ or /guide/, and keeping Ops off CT-logged custom_domain subdomains.',
           constraint: 'All untrusted telemetry fields in the dashboard are rendered with textContent only (never innerHTML) to block stored-XSS payloads.'
         }
       };

@@ -15,6 +15,7 @@ export interface Env {
   ACCESS_TEAM_DOMAIN?: string;
   ACCESS_AUD?: string;
   REVERT_AFTER_MS?: string;
+  ALERT_WEBHOOK_URL?: string;
 }
 
 export type Tier = 'human' | 'scraper' | 'llm_agent' | 'self_identified' | 'unknown';

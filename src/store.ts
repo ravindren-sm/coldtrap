@@ -634,6 +634,35 @@ function nextTier1SampleFlag(sid: string): boolean {
   return nextCount === 1 || nextCount % 10 === 0;
 }
 
+async function sendTier2Alert(env: Env, payload: PersistInteractionPayload): Promise<void> {
+  const url = env.ALERT_WEBHOOK_URL?.trim();
+  if (!url) return;
+  try {
+    const { session, event } = payload;
+    const mitre = session.mitre_techniques.length > 0 ? session.mitre_techniques.join(', ') : 'none';
+    const body = [
+      `Persona: ${session.persona}`,
+      `Event: ${event.kind} ${event.path}`,
+      `Score: ${session.score} (${session.tier})`,
+      `MITRE: ${mitre}`,
+      `Network: ${session.network_prefix || 'unknown'} (AS${session.asn ?? 0} ${session.country || 'XX'})`,
+      `Session: ${session.id}`,
+    ].join('\n');
+    await fetch(url, {
+      method: 'POST',
+      headers: {
+        'Title': `ColdTrap Tier-2: ${session.persona} (${event.kind})`,
+        'Priority': session.score >= 70 ? 'high' : 'default',
+        'Tags': 'rotating_light,shield',
+      },
+      body,
+      signal: AbortSignal.timeout(2500),
+    });
+  } catch {
+    // Best-effort alert; never fail telemetry persistence
+  }
+}
+
 export async function persistInteractionWork(
   env: Env,
   payload: PersistInteractionPayload,
@@ -649,6 +678,7 @@ export async function persistInteractionWork(
       await env.R2.put(r2Key, JSON.stringify(payload.forensics), {
         httpMetadata: { contentType: 'application/json; charset=utf-8' },
       });
+      await sendTier2Alert(env, payload);
       return { d1Written: false, r2Written: true, tier: 2 };
     }
     return { d1Written: false, r2Written: false, tier: 1 };
@@ -777,6 +807,7 @@ export async function persistInteractionWork(
     }),
   ]);
   bumpCachedQuota(quota.day_utc, rowDelta, nowMs);
+  await sendTier2Alert(env, payload);
   return { d1Written: true, r2Written: true, tier: 2 };
 }
 

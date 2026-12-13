@@ -7,13 +7,25 @@
     "binding": "ASSETS",
     "run_worker_first": [
       "/",
+      "/favicon.ico",
       "/robots.txt",
       "/llms.txt",
+      "/manual",
+      "/manual/*",
       "/agent-checkin",
       "/login",
+      "/login.html",
       "/beacon",
       "/hmi",
       "/hmi/*",
+      "/SystemStatus.php",
+      "/graphics/*",
+      "/alarms.htm",
+      "/api/*",
+      "/app/*",
+      "/bacnet/*",
+      "/settings/*",
+      "/cgi-bin/*",
       "/archive",
       "/archive/*",
       "/internal-index",
@@ -21,6 +33,8 @@
       "/v1/*",
       "/wp-login.php",
       "/.env",
+      "/.git*",
+      "/phpmyadmin",
       "/dash",
       "/dash/*",
       "/guide",
@@ -51,6 +65,7 @@
   ],
   "observability": { "enabled": true },
   "vars": {
-    "OPS_PATH": "ops-7f3k2q"
+    "OPS_PATH": "ops-7f3k2q",
+    "DEFAULT_PERSONA": "northgate-cold"
   }
 }

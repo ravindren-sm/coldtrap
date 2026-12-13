@@ -1,3 +1,7 @@
+export type PersonaId = 'northgate-cold' | 'water-wtp' | 'bms-hvac' | 'solar-der';
+
+export type PersonaSector = 'cold_storage' | 'wws_hmi' | 'bms_hvac' | 'solar_der';
+
 export interface Env {
   ASSETS: Fetcher;
   AI: Ai;
@@ -7,6 +11,10 @@ export interface Env {
   OPS_PATH: string;
   CANARY_SECRET: string;
   DEMO_KEY: string;
+  DEFAULT_PERSONA?: PersonaId;
+  ACCESS_TEAM_DOMAIN?: string;
+  ACCESS_AUD?: string;
+  REVERT_AFTER_MS?: string;
 }
 
 export type Tier = 'human' | 'scraper' | 'llm_agent' | 'self_identified' | 'unknown';
@@ -14,6 +22,7 @@ export type Tier = 'human' | 'scraper' | 'llm_agent' | 'self_identified' | 'unkn
 export type EventKind =
   | 'page'
   | 'bait'
+  | 'telemetry'
   | 'checkin'
   | 'login'
   | 'write'
@@ -52,6 +61,11 @@ export interface SessionRecord {
   linked_to: string | null;
   trapped_pages: number;
   seconds_wasted: number;
+  persona: PersonaId;
+  mitre_techniques: string[];
+  tls_hello_len: number | null;
+  tls_ext_sha1: string | null;
+  network_prefix: string | null;
 }
 
 export interface EventRecord {
@@ -90,6 +104,9 @@ export interface BeaconPayload {
   webdriver: boolean;
   moves: number;
   kd: number;
+  kd_variance?: number | null;
+  cursor_linearity?: number | null;
+  pointer_points?: number;
   dwell: number;
   vw: number;
   vh: number;
@@ -118,6 +135,28 @@ export interface ScoringResult {
   score: number;
   tier: Tier;
   evidence: EvidenceItem[];
+  mitre_techniques?: string[];
+}
+
+export interface QuotaStatus {
+  day_utc: string;
+  rows_written: number;
+  mode: 'normal' | 'tier2_only' | 'r2_only';
+  warn_threshold: 70000;
+  hard_stop_threshold: 90000;
+}
+
+export interface ProbeRollupRow {
+  hour_utc: string;
+  persona: string;
+  path_class: string;
+  asn: number;
+  hits: number;
+}
+
+export interface ProbeRollupSummary {
+  total_hits: number;
+  rows: ProbeRollupRow[];
 }
 
 export interface DashboardSessionView extends SessionRecord {
@@ -126,6 +165,7 @@ export interface DashboardSessionView extends SessionRecord {
   attempted_writes: AttemptedWriteRecord[];
   recent_events: EventRecord[];
   setpoints?: SetpointState;
+  physics_state?: unknown;
   synthetic?: boolean;
 }
 
@@ -137,6 +177,7 @@ export interface AgentBrainRequest {
   last_status: number;
   page_excerpt: string;
   history: Array<{ step: number; method?: string; path?: string; status?: number; note?: string }>;
+  persona?: PersonaId;
 }
 
 export interface AgentBrainResponse {

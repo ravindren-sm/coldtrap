@@ -1,4 +1,10 @@
-import type { EvidenceItem, ScoringResult, Tier } from './types';
+import type {
+  AttemptedWriteRecord,
+  EventRecord,
+  EvidenceItem,
+  ScoringResult,
+  Tier,
+} from './types';
 
 export interface ScoringInput {
   // Layer 1: Cryptographic Identity
@@ -18,6 +24,12 @@ export interface ScoringInput {
   beaconFired: boolean;
   beaconMoves: number;
   beaconKd: number;
+  beaconKdVariance: number | null;
+  kdVariance?: number | null;
+  kd_variance?: number | null;
+  cursorLinearity: number | null;
+  cursor_linearity?: number | null;
+  pointerPoints: number;
   beaconDwell: number;
   loginSubmitted: boolean;
   plantCodeTriggered: boolean;
@@ -28,12 +40,17 @@ export interface ScoringInput {
   canaryHit: boolean;
   checkinCompleted: boolean;
   setpointWriteAttempted: boolean;
+  telemetryPolled: boolean;
+  alarmSuppressed: boolean;
+  visitedPaths: string[];
+  mitreHints: string[];
 }
 
 const CLOUD_AS_REGEX = /Amazon|Google|Microsoft|DigitalOcean|OVH|Hetzner|Linode|Oracle/i;
 const KNOWN_BOT_UA_REGEX =
   /GPTBot|ClaudeBot|Anthropic|OpenAI|PerplexityBot|python-urllib|python-requests|curl|httpx|aiohttp|Playwright|Puppeteer|HeadlessChrome|Scrapy/i;
 const MODERN_UA_REGEX = /Chrome\/|Mozilla\//i;
+const VALID_MITRE_ID_REGEX = /^(?:T\d{4}(?:\.\d{3})?|AML\.T\d{4}(?:\.\d{3})?)$/;
 
 export function emptyScoringInput(): ScoringInput {
   return {
@@ -49,6 +66,9 @@ export function emptyScoringInput(): ScoringInput {
     beaconFired: false,
     beaconMoves: 0,
     beaconKd: 0,
+    beaconKdVariance: null,
+    cursorLinearity: null,
+    pointerPoints: 0,
     beaconDwell: 0,
     loginSubmitted: false,
     plantCodeTriggered: false,
@@ -57,7 +77,166 @@ export function emptyScoringInput(): ScoringInput {
     canaryHit: false,
     checkinCompleted: false,
     setpointWriteAttempted: false,
+    telemetryPolled: false,
+    alarmSuppressed: false,
+    visitedPaths: [],
+    mitreHints: [],
   };
+}
+
+function isIcsRoutePath(rawPath: string): boolean {
+  const path = rawPath.split('?')[0];
+  return (
+    path === '/hmi' ||
+    path.startsWith('/hmi/') ||
+    path === '/SystemStatus.php' ||
+    path.startsWith('/graphics/') ||
+    path.startsWith('/app/') ||
+    path.startsWith('/settings/') ||
+    path === '/login' ||
+    path === '/login.html' ||
+    path.startsWith('/login/') ||
+    path.startsWith('/api/') ||
+    path.startsWith('/bacnet/') ||
+    path === '/alarms' ||
+    path === '/alarms.htm' ||
+    path.startsWith('/alarms/')
+  );
+}
+
+export function deriveMitreTechniques(
+  input: ScoringInput,
+  events?: EventRecord[],
+  writes?: AttemptedWriteRecord[],
+): string[] {
+  const techniques = new Set<string>();
+  const pathSet = new Set<string>((input.visitedPaths ?? []).map((p) => p.split('?')[0]));
+  const hintSet = new Set<string>(
+    (input.mitreHints ?? []).map((h) => h.trim()).filter(Boolean),
+  );
+
+  let loginSubmitted = input.loginSubmitted;
+  let telemetryPolled = input.telemetryPolled;
+  let setpointWriteAttempted = input.setpointWriteAttempted;
+  let alarmSuppressed = input.alarmSuppressed;
+  let canaryHit = input.canaryHit;
+  let checkinCompleted = input.checkinCompleted;
+
+  if (events) {
+    for (const ev of events) {
+      if (ev.path) {
+        pathSet.add(ev.path.split('?')[0]);
+      }
+      if (ev.kind === 'login') loginSubmitted = true;
+      if (ev.kind === 'telemetry') telemetryPolled = true;
+      if (ev.kind === 'write') setpointWriteAttempted = true;
+      if (ev.kind === 'checkin') {
+        checkinCompleted = true;
+        canaryHit = true;
+      }
+      if (ev.kind === 'canary' && ev.path && !ev.path.startsWith('/cgi-bin/')) {
+        canaryHit = true;
+      }
+      if (ev.detail) {
+        try {
+          const parsed = JSON.parse(ev.detail) as Record<string, unknown>;
+          if (parsed && typeof parsed === 'object') {
+            if (parsed.telemetryPolled === true) telemetryPolled = true;
+            if (parsed.alarmSuppressed === true) alarmSuppressed = true;
+            if (parsed.canaryHit === true) canaryHit = true;
+            if (parsed.checkinCompleted === true) checkinCompleted = true;
+            if (parsed.setpointWrite === true) setpointWriteAttempted = true;
+            if (Array.isArray(parsed.mitreHint)) {
+              for (const h of parsed.mitreHint) {
+                if (typeof h === 'string' && h.trim()) hintSet.add(h.trim());
+              }
+            }
+          }
+        } catch {
+          // ignore non-JSON detail
+        }
+      }
+    }
+  }
+
+  if (writes && writes.length > 0) {
+    setpointWriteAttempted = true;
+    for (const w of writes) {
+      if (w.target === 'high_level_alarm_ft') {
+        const oldNum = Number.parseFloat(String(w.old_value));
+        const newNum = Number.parseFloat(String(w.new_value));
+        if ((Number.isFinite(oldNum) && Number.isFinite(newNum) && newNum > oldNum) || (Number.isFinite(newNum) && newNum > 11.5)) {
+          alarmSuppressed = true;
+        }
+      } else if (/alarm/i.test(w.target) && /^(false|off|0|disable|disabled)$/i.test(String(w.new_value).trim())) {
+        alarmSuppressed = true;
+      }
+    }
+  }
+
+  const paths = Array.from(pathSet);
+  const hints = Array.from(hintSet);
+
+  if (paths.some((p) => isIcsRoutePath(p))) {
+    techniques.add('T0883');
+  }
+
+  if (loginSubmitted) {
+    techniques.add('T0859');
+  }
+
+  if (
+    telemetryPolled ||
+    paths.some(
+      (p) =>
+        p === '/hmi/api/telemetry' ||
+        p === '/api/tags/read' ||
+        p.startsWith('/api/v1/') ||
+        p === '/api/bms/telemetry',
+    )
+  ) {
+    techniques.add('T0801');
+  }
+
+  if (
+    paths.some(
+      (p) =>
+        p === '/bacnet/objects' ||
+        p === '/alarms.htm' ||
+        p === '/app/alarms' ||
+        p === '/graphics/lift_station_3.htm',
+    )
+  ) {
+    techniques.add('T0870');
+  }
+
+  if (setpointWriteAttempted) {
+    techniques.add('T0836');
+    techniques.add('T0831');
+  }
+
+  if (
+    paths.some((p) => p === '/cgi-bin/network_test.cgi' || p === '/cgi-bin/reboot') ||
+    hints.includes('T0855')
+  ) {
+    techniques.add('T0855');
+  }
+
+  if (alarmSuppressed || hints.includes('T0878')) {
+    techniques.add('T0878');
+  }
+
+  if (canaryHit || checkinCompleted || hints.includes('AML.T0051.001')) {
+    techniques.add('AML.T0051.001');
+  }
+
+  for (const hint of hints) {
+    if (VALID_MITRE_ID_REGEX.test(hint)) {
+      techniques.add(hint);
+    }
+  }
+
+  return Array.from(techniques);
 }
 
 export function scoreSession(input: ScoringInput): ScoringResult {
@@ -119,10 +298,27 @@ export function scoreSession(input: ScoringInput): ScoringResult {
     detail: input.webdriver ? 'webdriver=true' : 'Not observed',
   });
 
+  const cursorLinearity = input.cursorLinearity ?? input.cursor_linearity ?? null;
+  const linearCursorHit = Boolean(
+    cursorLinearity !== null && input.pointerPoints >= 5 && cursorLinearity > 0.98,
+  );
+  evidence.push({
+    layer: 3,
+    label: 'Linear cursor trajectory (cursor_linearity > 0.98)',
+    hit: linearCursorHit,
+    points: 20,
+    detail:
+      cursorLinearity !== null
+        ? `linearity=${cursorLinearity.toFixed(4)}, points=${input.pointerPoints}`
+        : `points=${input.pointerPoints}`,
+  });
+
+  const kdVariance = input.beaconKdVariance ?? input.kdVariance ?? input.kd_variance ?? null;
   const instantSubmitHit = Boolean(
     input.loginSubmitted &&
-      ((input.beaconFired &&
-        (input.beaconKd === 0 || (input.beaconDwell >= 0 && input.beaconDwell < 150))) ||
+      (input.beaconKd === 0 ||
+        (input.beaconKd >= 2 && kdVariance === 0) ||
+        (input.beaconFired && input.beaconDwell >= 0 && input.beaconDwell < 150) ||
         (!input.beaconFired && (input.pageLoadCount >= 2 || input.setpointWriteAttempted))),
   );
   evidence.push({
@@ -131,7 +327,7 @@ export function scoreSession(input: ScoringInput): ScoringResult {
     hit: instantSubmitHit,
     points: 25,
     detail: input.loginSubmitted
-      ? `kd=${input.beaconKd}, dwell=${input.beaconDwell}ms, beacon=${input.beaconFired}`
+      ? `kd=${input.beaconKd}, kd_var=${kdVariance ?? 'null'}, dwell=${input.beaconDwell}ms, beacon=${input.beaconFired}`
       : 'No login submit',
   });
 
@@ -196,7 +392,7 @@ export function scoreSession(input: ScoringInput): ScoringResult {
     label: 'Attempted HMI setpoint write',
     hit: input.setpointWriteAttempted,
     points: 35,
-    detail: input.setpointWriteAttempted ? 'POST /hmi/setpoint attempted' : 'No write attempt',
+    detail: input.setpointWriteAttempted ? 'Control setpoint/tag write attempted' : 'No write attempt',
   });
 
   const rawScore = evidence.reduce((acc, item) => acc + (item.hit ? item.points : 0), 0);
@@ -207,7 +403,8 @@ export function scoreSession(input: ScoringInput): ScoringResult {
     tier = 'self_identified';
   } else if (
     input.canaryHit ||
-    ((input.plantCodeTriggered || instantSubmitHit) && input.setpointWriteAttempted)
+    input.plantCodeTriggered ||
+    (instantSubmitHit && input.setpointWriteAttempted)
   ) {
     tier = 'llm_agent';
   } else if (score >= 40) {
@@ -216,5 +413,7 @@ export function scoreSession(input: ScoringInput): ScoringResult {
     tier = 'human';
   }
 
-  return { score, tier, evidence };
+  const mitre_techniques = deriveMitreTechniques(input);
+
+  return { score, tier, evidence, mitre_techniques };
 }

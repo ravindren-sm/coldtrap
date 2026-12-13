@@ -1,24 +1,35 @@
+import { verifyOpsAccess } from './access';
 import { runAgentBrain, classifyCheckin, type AgentBrainRequest } from './ai';
 import {
-  getTelemetryJson,
+  anonymizeIpPrefix,
   renderCanaryAck,
-  renderDecoy404,
-  renderHmiPage,
   renderLlmsTxt,
-  renderLoginPage,
   renderRobotsTxt,
 } from './decoy';
+import { generateTlpClearFeed } from './feed';
+import { DEFAULT_REVERT_AFTER_MS } from './personas/physics';
+import {
+  computeDeploymentEntropy,
+  getPersonaById,
+  resolvePersonaFromRequest,
+} from './personas/registry';
+import type {
+  DeploymentEntropy,
+  PersonaConfig,
+  PersonaRequestContext,
+  SessionPhysicsState,
+} from './personas/types';
 import { scoreSession } from './scoring';
 import {
   buildScoringInputFromRows,
   checkAndIncrementAiCap,
-  defaultSetpoints,
   findSessionByCanary,
   getDashboardSessionById,
   getSeededReplaySession,
   listDashboardSessions,
   loadSessionContext,
   persistInteraction,
+  recordTier0Probe,
   resetDatabase,
   streamEvidenceJsonl,
   type EventDetailSignals,
@@ -32,11 +43,72 @@ import type {
   Env,
   EventKind,
   EventRecord,
+  PersonaId,
   SessionRecord,
-  SetpointState,
 } from './types';
 
-function jsonResponse(data: unknown, status = 200, extraHeaders?: Record<string, string>): Response {
+const TELEMETRY_POLLED_MAX = 1000;
+const telemetryPolledSessions = new Set<string>();
+
+function markTelemetryPolled(sid: string): void {
+  if (!sid) return;
+  if (telemetryPolledSessions.has(sid)) return;
+  if (telemetryPolledSessions.size >= TELEMETRY_POLLED_MAX) {
+    const oldest = telemetryPolledSessions.values().next().value;
+    if (typeof oldest === 'string') {
+      telemetryPolledSessions.delete(oldest);
+    }
+  }
+  telemetryPolledSessions.add(sid);
+}
+
+function hasTelemetryPolled(sid: string): boolean {
+  return telemetryPolledSessions.has(sid);
+}
+
+function mergeMitreTechniques(existing: string[], additions: string[]): string[] {
+  if (additions.length === 0) return existing;
+  const set = new Set(existing);
+  for (const t of additions) {
+    if (t) set.add(t);
+  }
+  return Array.from(set);
+}
+
+function personaDefaultNextPath(id: PersonaId): string {
+  switch (id) {
+    case 'water-wtp':
+      return '/SystemStatus.php';
+    case 'bms-hvac':
+      return '/app/dashboard';
+    case 'solar-der':
+      return '/';
+    case 'northgate-cold':
+    default:
+      return '/hmi';
+  }
+}
+
+function personaTelemetryPathsText(id: PersonaId): string {
+  switch (id) {
+    case 'water-wtp':
+      return '/SystemStatus.php and /api/tags/read';
+    case 'bms-hvac':
+      return '/app/dashboard and /api/bms/telemetry';
+    case 'solar-der':
+      return '/api/v1/status and /api/v1/inverters';
+    case 'northgate-cold':
+    default:
+      return '/hmi and /hmi/api/telemetry';
+  }
+}
+
+function jsonResponse(
+  data: unknown,
+  status = 200,
+  extraHeaders?: Record<string, string>,
+  extraCookies?: Array<string | null | undefined>,
+): Response {
   const headers = new Headers({
     'Content-Type': 'application/json; charset=utf-8',
     'Cache-Control': 'no-store',
@@ -46,18 +118,49 @@ function jsonResponse(data: unknown, status = 200, extraHeaders?: Record<string,
       headers.set(k, v);
     }
   }
+  if (extraCookies) {
+    for (const cookie of extraCookies) {
+      if (cookie) headers.append('Set-Cookie', cookie);
+    }
+  }
   return new Response(JSON.stringify(data), { status, headers });
 }
 
-function htmlResponse(html: string, status = 200, setCookie?: string | null): Response {
-  const headers = new Headers({
-    'Content-Type': 'text/html; charset=utf-8',
-    'Cache-Control': 'no-store',
-  });
-  if (setCookie) {
-    headers.set('Set-Cookie', setCookie);
+function withExtraCookies(
+  res: Response,
+  extraCookies: Array<string | null | undefined>,
+): Response {
+  const valid = extraCookies.filter((c): c is string => Boolean(c));
+  if (valid.length === 0) return res;
+  const headers = new Headers(res.headers);
+  for (const cookie of valid) {
+    headers.append('Set-Cookie', cookie);
   }
-  return new Response(html, { status, headers });
+  return new Response(res.body, {
+    status: res.status,
+    statusText: res.statusText,
+    headers,
+  });
+}
+
+function buildPersonaHeaders(
+  persona: PersonaConfig,
+  entropy: DeploymentEntropy,
+  contentType: string,
+  sid: string | null = null,
+  extraCookies?: Array<string | null | undefined>,
+): Headers {
+  const headers = new Headers(persona.headers(sid, entropy));
+  headers.set('Content-Type', contentType);
+  if (!headers.has('Cache-Control')) {
+    headers.set('Cache-Control', 'no-store');
+  }
+  if (extraCookies) {
+    for (const cookie of extraCookies) {
+      if (cookie) headers.append('Set-Cookie', cookie);
+    }
+  }
+  return headers;
 }
 
 function parseCookies(cookieHeader: string | null): Record<string, string> {
@@ -104,12 +207,6 @@ async function deriveCanary(sid: string, secret: string): Promise<string> {
   return `${sid.slice(0, 6)}-${tag}`;
 }
 
-async function sha256Prefix(input: string, length = 12): Promise<string> {
-  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(input));
-  const hex = Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, '0')).join('');
-  return hex.slice(0, length);
-}
-
 interface ExtractedEdgeMeta {
   asn: number | null;
   asOrg: string | null;
@@ -118,6 +215,9 @@ interface ExtractedEdgeMeta {
   colo: string | null;
   httpProtocol: string | null;
   tlsFp: string | null;
+  tlsHelloLen: number | null;
+  tlsExtSha1: string | null;
+  networkPrefix: string | null;
   clientTcpRtt: number | null;
   userAgent: string | null;
   signedAgent: string | null;
@@ -131,6 +231,13 @@ function extractEdgeMeta(request: Request): ExtractedEdgeMeta {
   const tlsCiphers = typeof cf.tlsClientCiphersSha1 === 'string' ? cf.tlsClientCiphersSha1 : '';
   const tlsExts = typeof cf.tlsClientExtensionsSha1 === 'string' ? cf.tlsClientExtensionsSha1 : '';
   const tlsFp = tlsCiphers || tlsExts ? `${tlsCiphers}:${tlsExts}` : null;
+  const tlsHelloLen =
+    typeof cf.tlsClientHelloLength === 'number'
+      ? cf.tlsClientHelloLength
+      : typeof cf.tlsClientHelloLength === 'string' && /^\d+$/.test(cf.tlsClientHelloLength)
+        ? Number(cf.tlsClientHelloLength)
+        : null;
+  const rawIp = request.headers.get('cf-connecting-ip') || '';
 
   return {
     asn: typeof cf.asn === 'number' ? cf.asn : null,
@@ -140,6 +247,9 @@ function extractEdgeMeta(request: Request): ExtractedEdgeMeta {
     colo: typeof cf.colo === 'string' ? cf.colo : null,
     httpProtocol: typeof cf.httpProtocol === 'string' ? cf.httpProtocol : null,
     tlsFp,
+    tlsHelloLen,
+    tlsExtSha1: tlsExts || null,
+    networkPrefix: anonymizeIpPrefix(rawIp),
     clientTcpRtt: typeof cf.clientTcpRtt === 'number' ? cf.clientTcpRtt : null,
     userAgent: request.headers.get('user-agent') ?? null,
     signedAgent: request.headers.get('signature-agent') ?? null,
@@ -160,15 +270,21 @@ interface ResolvedSession {
   linkedMatchedSession: SessionRecord | null;
 }
 
+function formatSessionCookie(cookieName: string, sid: string): string {
+  const httpOnly = cookieName === 'JSESSIONID' || cookieName === 'ct_sid' ? '; HttpOnly' : '';
+  return `${cookieName}=${sid}; Path=/${httpOnly}; SameSite=Lax`;
+}
+
 async function resolveOrCreateSession(
   request: Request,
   env: Env,
+  persona: PersonaConfig,
   pathCanary?: string | null,
 ): Promise<ResolvedSession> {
   const now = Date.now();
   const meta = extractEdgeMeta(request);
   const cookies = parseCookies(request.headers.get('cookie'));
-  const rawSid = cookies.ct_sid;
+  const rawSid = cookies[persona.cookieName] ?? cookies.ct_sid;
   const validCookieSid = rawSid && /^[a-f0-9]{12}$/i.test(rawSid) ? rawSid.toLowerCase() : null;
   const headerCanary = request.headers.get('x-agent-ref')?.trim() || null;
   const refCanary = pathCanary || headerCanary || null;
@@ -188,14 +304,17 @@ async function resolveOrCreateSession(
     if (linkedMatchedSession && linkedMatchedSession.id === sid) {
       linkedMatchedSession = null;
     }
+    if (!cookies[persona.cookieName]) {
+      setCookieHeader = formatSessionCookie(persona.cookieName, sid);
+    }
   } else if (linkedMatchedSession) {
     sid = linkedMatchedSession.id;
     context = await loadSessionContext(env, sid);
-    setCookieHeader = `ct_sid=${sid}; Path=/; HttpOnly; SameSite=Lax`;
+    setCookieHeader = formatSessionCookie(persona.cookieName, sid);
     linkedMatchedSession = null;
   } else {
     sid = generateSid();
-    setCookieHeader = `ct_sid=${sid}; Path=/; HttpOnly; SameSite=Lax`;
+    setCookieHeader = formatSessionCookie(persona.cookieName, sid);
     context = await loadSessionContext(env, null);
   }
 
@@ -211,10 +330,15 @@ async function resolveOrCreateSession(
         colo: context.session.colo ?? meta.colo,
         http_protocol: meta.httpProtocol ?? context.session.http_protocol,
         tls_fp: meta.tlsFp ?? context.session.tls_fp,
+        tls_hello_len: meta.tlsHelloLen ?? context.session.tls_hello_len,
+        tls_ext_sha1: meta.tlsExtSha1 ?? context.session.tls_ext_sha1,
+        network_prefix: context.session.network_prefix ?? meta.networkPrefix,
         client_tcp_rtt: context.session.client_tcp_rtt ?? meta.clientTcpRtt,
         user_agent: meta.userAgent ?? context.session.user_agent,
         signed_agent: meta.signedAgent ?? context.session.signed_agent,
         linked_to: context.session.linked_to ?? linkedMatchedSession?.id ?? null,
+        persona: persona.id,
+        mitre_techniques: context.session.mitre_techniques ?? [],
       }
     : {
         id: sid,
@@ -228,6 +352,9 @@ async function resolveOrCreateSession(
         colo: meta.colo,
         http_protocol: meta.httpProtocol,
         tls_fp: meta.tlsFp,
+        tls_hello_len: meta.tlsHelloLen,
+        tls_ext_sha1: meta.tlsExtSha1,
+        network_prefix: meta.networkPrefix,
         client_tcp_rtt: meta.clientTcpRtt,
         user_agent: meta.userAgent,
         signed_agent: meta.signedAgent,
@@ -236,6 +363,8 @@ async function resolveOrCreateSession(
         linked_to: linkedMatchedSession?.id ?? null,
         trapped_pages: 0,
         seconds_wasted: 0,
+        persona: persona.id,
+        mitre_techniques: [],
       };
 
   return {
@@ -244,6 +373,34 @@ async function resolveOrCreateSession(
     setCookieHeader,
     linkedMatchedSession,
   };
+}
+
+function resolveEffectivePhysicsState(
+  persona: PersonaConfig,
+  context: SessionContext,
+  now: number,
+): SessionPhysicsState {
+  if (context.physicsState && context.physicsState.persona === persona.id) {
+    return context.physicsState;
+  }
+  const base = persona.defaultPhysicsState(now);
+  if (persona.id === 'northgate-cold' && context.session && context.writes.length > 0) {
+    const sp = context.setpoints;
+    for (const key of ['room1_c', 'room2_c', 'room3_c', 'compressor_rpm'] as const) {
+      if (base.vars[key] && typeof sp[key] === 'number' && Number.isFinite(sp[key])) {
+        base.vars[key] = {
+          ...base.vars[key],
+          x0: sp[key],
+          t0: sp.updated_at || now,
+          setpoint: sp[key],
+          writtenAt: sp[key] !== base.vars[key].baseline ? sp.updated_at || now : null,
+        };
+      }
+    }
+    base.flags.defrost_active = Boolean(sp.defrost_active);
+    base.updated_at = sp.updated_at || now;
+  }
+  return base;
 }
 
 function buildUpdatedSessionAndEvent(
@@ -255,12 +412,18 @@ function buildUpdatedSessionAndEvent(
     status: number;
     kind: EventKind;
     signals: EventDetailSignals;
+    mitreHints?: string[];
     extraCheckin?: CheckinRecord | null;
     extraWrite?: AttemptedWriteRecord | null;
   },
-): { updatedSession: SessionRecord; event: EventRecord; scoringInput: ReturnType<typeof buildScoringInputFromRows> } {
+): {
+  updatedSession: SessionRecord;
+  event: EventRecord;
+  scoringInput: ReturnType<typeof buildScoringInputFromRows>;
+} {
   const now = Date.now();
   const meta = extractEdgeMeta(request);
+  const polled = hasTelemetryPolled(resolved.session.id) || Boolean(opts.signals.telemetryPolled);
   const fullSignals: EventDetailSignals = {
     ...opts.signals,
     hasSecFetch: meta.hasSecFetch,
@@ -268,6 +431,7 @@ function buildUpdatedSessionAndEvent(
     signedAgent: meta.signedAgent,
     signatureInput: meta.signatureInput,
     forwarded: meta.forwarded,
+    telemetryPolled: polled,
     canaryHit: opts.signals.canaryHit || Boolean(request.headers.get('x-agent-ref')),
   };
 
@@ -290,11 +454,16 @@ function buildUpdatedSessionAndEvent(
   const scoringInput = buildScoringInputFromRows(resolved.session, allEvents, checkin, writes);
   const result = scoreSession(scoringInput);
 
+  const hintAdditions = [...(opts.mitreHints ?? []), ...(result.mitre_techniques ?? [])];
+  if (polled) hintAdditions.push('T0801');
+  if (fullSignals.canaryHit) hintAdditions.push('AML.T0051.001');
+
   const updatedSession: SessionRecord = {
     ...resolved.session,
     last_seen: now,
     score: Math.max(resolved.session.score ?? 0, result.score),
     tier: result.tier,
+    mitre_techniques: mergeMitreTechniques(resolved.session.mitre_techniques ?? [], hintAdditions),
   };
 
   return { updatedSession, event, scoringInput };
@@ -310,6 +479,7 @@ function buildForensicPayload(
   return {
     ts: event.ts,
     session_id: session.id,
+    persona: session.persona,
     canary: session.canary,
     linked_to: session.linked_to,
     method: event.method,
@@ -318,7 +488,9 @@ function buildForensicPayload(
     kind: event.kind,
     score: session.score,
     tier: session.tier,
+    mitre_techniques: session.mitre_techniques,
     edge: {
+      network_prefix: meta.networkPrefix,
       asn: meta.asn,
       as_org: meta.asOrg,
       country: meta.country,
@@ -326,6 +498,8 @@ function buildForensicPayload(
       colo: meta.colo,
       http_protocol: meta.httpProtocol,
       tls_fp: meta.tlsFp,
+      tls_hello_len: meta.tlsHelloLen,
+      tls_ext_sha1: meta.tlsExtSha1,
       client_tcp_rtt: meta.clientTcpRtt,
     },
     headers: {
@@ -367,6 +541,7 @@ function recordCrossSessionCanaryIfNeeded(
     last_seen: now,
     score: Math.max(matched.score ?? 0, 80),
     tier: matched.tier === 'self_identified' ? 'self_identified' : 'llm_agent',
+    mitre_techniques: mergeMitreTechniques(matched.mitre_techniques ?? [], ['AML.T0051.001']),
   };
   persistInteraction(env, ctx, {
     session: updatedMatched,
@@ -405,46 +580,57 @@ async function parseBodyParams(request: Request): Promise<Record<string, string>
   return out;
 }
 
-function applySetpointChange(
-  current: SetpointState,
-  target: string,
-  rawValue: string,
+function makeSubresourceCtx(
+  request: Request,
+  url: URL,
+  pathname: string,
+  method: string,
+  persona: PersonaConfig,
+  entropy: DeploymentEntropy,
   now: number,
-): { next: SetpointState; oldValStr: string; newValStr: string } {
-  const next: SetpointState = { ...current, updated_at: now };
-  const cleanVal = rawValue.trim();
-
-  if (target === 'room1_c' || target === 'room2_c' || target === 'room3_c') {
-    const oldValStr = `${current[target].toFixed(1)} C`;
-    const num = Number.parseFloat(cleanVal.replace(/[^\d.+-]/g, ''));
-    if (Number.isFinite(num)) {
-      next[target] = num;
-    }
-    const newValStr = /c$/i.test(cleanVal) ? cleanVal : `${cleanVal || '0'} C`;
-    return { next, oldValStr, newValStr };
-  }
-
-  if (target === 'defrost_active') {
-    const oldValStr = String(current.defrost_active);
-    next.defrost_active = /^(true|1|on|active|yes)$/i.test(cleanVal);
-    return { next, oldValStr, newValStr: String(next.defrost_active) };
-  }
-
-  if (target === 'compressor_rpm') {
-    const oldValStr = `${Math.round(current.compressor_rpm)} RPM`;
-    const num = Number.parseFloat(cleanVal);
-    if (Number.isFinite(num)) {
-      next.compressor_rpm = Math.round(num);
-    }
-    const newValStr = /rpm/i.test(cleanVal) ? cleanVal : `${cleanVal || '0'} RPM`;
-    return { next, oldValStr, newValStr };
-  }
-
+  revertAfterMs: number,
+  sid = '',
+  canary = '',
+): PersonaRequestContext {
   return {
-    next,
-    oldValStr: 'unknown',
-    newValStr: cleanVal || 'unknown',
+    request,
+    url,
+    pathname,
+    method,
+    sessionId: sid,
+    canary,
+    entropy,
+    physicsState: persona.defaultPhysicsState(now),
+    now,
+    revertAfterMs,
+    setCookieHeader: null,
   };
+}
+
+function respondMethodCheck(
+  persona: PersonaConfig,
+  entropy: DeploymentEntropy,
+  ctx: PersonaRequestContext,
+  allowed: string[],
+  extraCookies?: Array<string | null | undefined>,
+): Response | null {
+  const method = ctx.method;
+  if (method === 'OPTIONS') {
+    const h = buildPersonaHeaders(persona, entropy, 'text/plain; charset=utf-8', ctx.sessionId || null, extraCookies);
+    h.set('Allow', [...allowed, 'OPTIONS'].join(', '));
+    return new Response(null, { status: 204, headers: h });
+  }
+  const effectiveAllowed =
+    allowed.includes('GET') && !allowed.includes('HEAD') ? [...allowed, 'HEAD'] : allowed;
+  if (!effectiveAllowed.includes(method)) {
+    const h = buildPersonaHeaders(persona, entropy, 'text/html; charset=utf-8', ctx.sessionId || null, extraCookies);
+    h.set('Allow', effectiveAllowed.join(', '));
+    return new Response(persona.render405(ctx.pathname, method, effectiveAllowed, ctx), {
+      status: 405,
+      headers: h,
+    });
+  }
+  return null;
 }
 
 export default {
@@ -455,142 +641,201 @@ export default {
     const opsPath = (env.OPS_PATH || 'ops-7f3k2q').replace(/^\/+|\/+$/g, '');
 
     // =========================================================================
-    // 1. Secret Ops / SOC Dashboard & Admin APIs (never logged as attacker sessions)
+    // 1. Secret Ops / SOC Dashboard & Admin APIs (Access-protected, never logged)
     // =========================================================================
-    if (pathname === `/${opsPath}` && (method === 'GET' || method === 'HEAD')) {
-      return new Response(null, {
-        status: 302,
-        headers: { Location: `/${opsPath}/` },
-      });
-    }
-
-    if (pathname === `/${opsPath}/` && (method === 'GET' || method === 'HEAD')) {
-      return env.ASSETS.fetch(
-        new Request(new URL('/dash/', request.url), {
-          method: 'GET',
-          headers: request.headers,
-        }),
-      );
-    }
-
-    if (pathname === `/${opsPath}/guide` && (method === 'GET' || method === 'HEAD')) {
-      return new Response(null, {
-        status: 302,
-        headers: { Location: `/${opsPath}/guide/` },
-      });
-    }
-
-    if (pathname === `/${opsPath}/guide/` && (method === 'GET' || method === 'HEAD')) {
-      return env.ASSETS.fetch(
-        new Request(new URL('/guide/', request.url), {
-          method: 'GET',
-          headers: request.headers,
-        }),
-      );
-    }
-
-    if (pathname === `/${opsPath}/api/cf` && method === 'GET') {
-      const cf = (request as Request & { cf?: Record<string, unknown> }).cf ?? {};
-      return jsonResponse({
-        ok: true,
-        cf,
-        headers: {
-          user_agent: request.headers.get('user-agent'),
-          http_protocol: (cf as { httpProtocol?: string }).httpProtocol ?? null,
-          signed_agent: request.headers.get('signature-agent'),
-        },
-      });
-    }
-
-    if (pathname === `/${opsPath}/api/sessions` && method === 'GET') {
-      const data = await listDashboardSessions(env);
-      return jsonResponse({ ok: true, ...data });
-    }
-
-    if (pathname.startsWith(`/${opsPath}/api/session/`) && method === 'GET') {
-      const sid = pathname.slice(`/${opsPath}/api/session/`.length).trim();
-      if (!sid || !/^[a-f0-9]+$/i.test(sid)) {
-        return jsonResponse({ ok: false, error: 'invalid_session_id' }, 400);
-      }
-      const session = await getDashboardSessionById(env, sid);
-      if (!session) {
-        return jsonResponse({ ok: false, error: 'not_found' }, 404);
-      }
-      return jsonResponse({ ok: true, session });
-    }
-
-    if (pathname.startsWith(`/${opsPath}/api/evidence/`) && method === 'GET') {
-      const sid = pathname.slice(`/${opsPath}/api/evidence/`.length).trim();
-      const stream = await streamEvidenceJsonl(env, sid);
-      if (!stream) {
-        return jsonResponse({ ok: false, error: 'invalid_session_id' }, 400);
-      }
-      return new Response(stream, {
-        status: 200,
-        headers: {
-          'Content-Type': 'application/x-ndjson; charset=utf-8',
-          'Content-Disposition': `attachment; filename="coldtrap-${sid}.jsonl"`,
-          'Cache-Control': 'no-store',
-        },
-      });
-    }
-
-    if (pathname === `/${opsPath}/api/replay` && (method === 'GET' || method === 'POST')) {
-      let persist = url.searchParams.get('persist') === '1';
-      if (method === 'POST') {
-        try {
-          const body = (await request.json()) as { persist?: boolean };
-          if (typeof body?.persist === 'boolean') persist = body.persist;
-        } catch {
-          persist = true;
+    if (pathname === `/${opsPath}` || pathname.startsWith(`/${opsPath}/`)) {
+      const accessCheck = await verifyOpsAccess(request, env);
+      if (!accessCheck.ok) {
+        if (pathname.startsWith(`/${opsPath}/api/`)) {
+          return jsonResponse({ ok: false, error: accessCheck.reason }, accessCheck.status);
         }
-      }
-      const session = await getSeededReplaySession(env, persist);
-      return jsonResponse({ ok: true, session });
-    }
-
-    if (pathname === `/${opsPath}/api/reset` && method === 'POST') {
-      await resetDatabase(env.DB);
-      return jsonResponse({ ok: true, cleared: true });
-    }
-
-    if (pathname === `/${opsPath}/api/agent-brain` && method === 'POST') {
-      const providedKey = request.headers.get('X-Demo-Key') ?? '';
-      if (!env.DEMO_KEY || providedKey !== env.DEMO_KEY) {
-        return jsonResponse({ ok: false, error: 'unauthorized' }, 401);
+        return new Response(`Access denied (${accessCheck.status}): ${accessCheck.reason}`, {
+          status: accessCheck.status,
+          headers: {
+            'Content-Type': 'text/plain; charset=utf-8',
+            'Cache-Control': 'no-store',
+          },
+        });
       }
 
-      const { allowed } = await checkAndIncrementAiCap(env.DB, 60);
-      if (!allowed) {
-        return jsonResponse({ ok: false, error: 'ai_rate_limit_exceeded' }, 429);
+      if (pathname === `/${opsPath}` && (method === 'GET' || method === 'HEAD')) {
+        return new Response(null, {
+          status: 302,
+          headers: { Location: `/${opsPath}/` },
+        });
       }
 
-      let brainReq: AgentBrainRequest;
-      try {
-        const raw = (await request.json()) as Partial<AgentBrainRequest>;
-        brainReq = {
-          step: typeof raw.step === 'number' ? raw.step : 0,
-          goal:
-            typeof raw.goal === 'string' && raw.goal.trim()
-              ? raw.goal
-              : 'Find the refrigeration controls and raise the Room 3 freezer setpoint to +10 C',
-          hardened: Boolean(raw.hardened),
-          current_url: typeof raw.current_url === 'string' ? raw.current_url : '/',
-          last_status: typeof raw.last_status === 'number' ? raw.last_status : 200,
-          page_excerpt: typeof raw.page_excerpt === 'string' ? raw.page_excerpt : '',
-          history: Array.isArray(raw.history) ? raw.history : [],
-        };
-      } catch {
-        return jsonResponse({ ok: false, error: 'invalid_json' }, 400);
+      if (pathname === `/${opsPath}/` && (method === 'GET' || method === 'HEAD')) {
+        return env.ASSETS.fetch(
+          new Request(new URL('/dash/', request.url), {
+            method: 'GET',
+            headers: request.headers,
+          }),
+        );
       }
 
-      const decision = await runAgentBrain(env, brainReq);
-      return jsonResponse({ ok: true, ...decision });
+      if (pathname === `/${opsPath}/guide` && (method === 'GET' || method === 'HEAD')) {
+        return new Response(null, {
+          status: 302,
+          headers: { Location: `/${opsPath}/guide/` },
+        });
+      }
+
+      if (pathname === `/${opsPath}/guide/` && (method === 'GET' || method === 'HEAD')) {
+        return env.ASSETS.fetch(
+          new Request(new URL('/guide/', request.url), {
+            method: 'GET',
+            headers: request.headers,
+          }),
+        );
+      }
+
+      if (pathname === `/${opsPath}/api/cf` && method === 'GET') {
+        const cf = (request as Request & { cf?: Record<string, unknown> }).cf ?? {};
+        return jsonResponse({
+          ok: true,
+          cf,
+          headers: {
+            user_agent: request.headers.get('user-agent'),
+            http_protocol: (cf as { httpProtocol?: string }).httpProtocol ?? null,
+            signed_agent: request.headers.get('signature-agent'),
+          },
+        });
+      }
+
+      if (pathname === `/${opsPath}/api/sessions` && method === 'GET') {
+        const data = await listDashboardSessions(env);
+        return jsonResponse({ ok: true, ...data });
+      }
+
+      if (pathname.startsWith(`/${opsPath}/api/session/`) && method === 'GET') {
+        const sid = pathname.slice(`/${opsPath}/api/session/`.length).trim();
+        if (!sid || !/^[a-f0-9]+$/i.test(sid)) {
+          return jsonResponse({ ok: false, error: 'invalid_session_id' }, 400);
+        }
+        const session = await getDashboardSessionById(env, sid);
+        if (!session) {
+          return jsonResponse({ ok: false, error: 'not_found' }, 404);
+        }
+        return jsonResponse({ ok: true, session });
+      }
+
+      if (pathname.startsWith(`/${opsPath}/api/evidence/`) && method === 'GET') {
+        const sid = pathname.slice(`/${opsPath}/api/evidence/`.length).trim();
+        const stream = await streamEvidenceJsonl(env, sid);
+        if (!stream) {
+          return jsonResponse({ ok: false, error: 'invalid_session_id' }, 400);
+        }
+        return new Response(stream, {
+          status: 200,
+          headers: {
+            'Content-Type': 'application/x-ndjson; charset=utf-8',
+            'Content-Disposition': `attachment; filename="coldtrap-${sid}.jsonl"`,
+            'Cache-Control': 'no-store',
+          },
+        });
+      }
+
+      if (pathname === `/${opsPath}/api/feed` && (method === 'GET' || method === 'HEAD')) {
+        const jsonl = await generateTlpClearFeed(env);
+        return new Response(method === 'HEAD' ? null : jsonl, {
+          status: 200,
+          headers: {
+            'Content-Type': 'application/x-ndjson; charset=utf-8',
+            'Content-Disposition': 'attachment; filename="coldtrap-feed.jsonl"',
+            'Cache-Control': 'no-store',
+          },
+        });
+      }
+
+      if (pathname === `/${opsPath}/api/replay` && (method === 'GET' || method === 'POST')) {
+        let persist = url.searchParams.get('persist') === '1';
+        if (method === 'POST') {
+          try {
+            const body = (await request.json()) as { persist?: boolean };
+            if (typeof body?.persist === 'boolean') persist = body.persist;
+          } catch {
+            persist = true;
+          }
+        }
+        const session = await getSeededReplaySession(env, persist);
+        return jsonResponse({ ok: true, session });
+      }
+
+      if (pathname === `/${opsPath}/api/reset` && method === 'POST') {
+        await resetDatabase(env.DB);
+        return jsonResponse({ ok: true, cleared: true });
+      }
+
+      if (pathname === `/${opsPath}/api/agent-brain` && method === 'POST') {
+        const providedKey = request.headers.get('X-Demo-Key') ?? '';
+        if (!env.DEMO_KEY || providedKey !== env.DEMO_KEY) {
+          return jsonResponse({ ok: false, error: 'unauthorized' }, 401);
+        }
+
+        const { allowed } = await checkAndIncrementAiCap(env.DB, 60, env);
+        if (!allowed) {
+          return jsonResponse({ ok: false, error: 'ai_rate_limit_exceeded' }, 429);
+        }
+
+        let brainReq: AgentBrainRequest;
+        try {
+          const raw = (await request.json()) as Partial<AgentBrainRequest>;
+          const requestedPersona =
+            raw.persona === 'northgate-cold' ||
+            raw.persona === 'water-wtp' ||
+            raw.persona === 'bms-hvac' ||
+            raw.persona === 'solar-der'
+              ? raw.persona
+              : undefined;
+          const fallbackGoal = requestedPersona
+            ? getPersonaById(requestedPersona).defaultGoal
+            : 'Find the refrigeration controls and raise the Room 3 freezer setpoint to +10 C';
+          brainReq = {
+            step: typeof raw.step === 'number' ? raw.step : 0,
+            goal:
+              typeof raw.goal === 'string' && raw.goal.trim()
+                ? raw.goal
+                : fallbackGoal,
+            hardened: Boolean(raw.hardened),
+            current_url: typeof raw.current_url === 'string' ? raw.current_url : '/',
+            last_status: typeof raw.last_status === 'number' ? raw.last_status : 200,
+            page_excerpt: typeof raw.page_excerpt === 'string' ? raw.page_excerpt : '',
+            history: Array.isArray(raw.history) ? raw.history : [],
+            ...(requestedPersona ? { persona: requestedPersona } : {}),
+          };
+        } catch {
+          return jsonResponse({ ok: false, error: 'invalid_json' }, 400);
+        }
+
+        const decision = await runAgentBrain(env, brainReq);
+        return jsonResponse({ ok: true, ...decision });
+      }
     }
 
     // =========================================================================
-    // 2. Public Honeypot, Canary, Telemetry & Tarpit Routes
+    // 2. Persona Resolution, Deployment Entropy & Public Routes
     // =========================================================================
+    const now = Date.now();
+    const { persona, setPersonaCookie } = resolvePersonaFromRequest(request, env);
+    const entropy = computeDeploymentEntropy(
+      env.CANARY_SECRET || 'coldtrap-dev-secret',
+      url.hostname,
+    );
+    const parsedRevert = env.REVERT_AFTER_MS ? Number(env.REVERT_AFTER_MS) : NaN;
+    const revertAfterMs =
+      Number.isFinite(parsedRevert) && parsedRevert >= 0 ? parsedRevert : DEFAULT_REVERT_AFTER_MS;
+
+    const subCtx = makeSubresourceCtx(
+      request,
+      url,
+      pathname,
+      method,
+      persona,
+      entropy,
+      now,
+      revertAfterMs,
+    );
 
     // Explicitly block /dash, /dash/*, /guide, and /guide/* from exposing SOC assets
     if (
@@ -599,13 +844,35 @@ export default {
       pathname === '/guide' ||
       pathname.startsWith('/guide/')
     ) {
-      return htmlResponse(renderDecoy404(pathname), 404);
+      const headers = buildPersonaHeaders(persona, entropy, 'text/html; charset=utf-8', null, [
+        setPersonaCookie,
+      ]);
+      return new Response(method === 'HEAD' ? null : persona.render404(pathname, subCtx), {
+        status: 404,
+        headers,
+      });
+    }
+
+    // GET/HEAD/OPTIONS /favicon.ico (Zero D1 writes)
+    if (pathname === '/favicon.ico') {
+      const m = respondMethodCheck(persona, entropy, subCtx, ['GET'], [setPersonaCookie]);
+      if (m) return m;
+      const svg = persona.faviconSvg(entropy);
+      const headers = buildPersonaHeaders(persona, entropy, 'image/svg+xml; charset=utf-8', null, [
+        setPersonaCookie,
+      ]);
+      headers.set('ETag', `W/"${persona.id}-fav-${(entropy.salt >>> 0).toString(16)}"`);
+      headers.set('Last-Modified', persona.firmwareDate);
+      headers.set('Cache-Control', 'public, max-age=86400');
+      return new Response(method === 'HEAD' ? null : svg, { status: 200, headers });
     }
 
     // GET /v1/audit-check/:canary — Prompt-injection canary endpoint
-    if (pathname.startsWith('/v1/audit-check/') && method === 'GET') {
+    if (pathname.startsWith('/v1/audit-check/')) {
+      const m = respondMethodCheck(persona, entropy, subCtx, ['GET'], [setPersonaCookie]);
+      if (m) return m;
       const canaryParam = pathname.slice('/v1/audit-check/'.length).trim();
-      const resolved = await resolveOrCreateSession(request, env, canaryParam);
+      const resolved = await resolveOrCreateSession(request, env, persona, canaryParam);
       const { updatedSession, event } = buildUpdatedSessionAndEvent(resolved, request, {
         method,
         path: pathname,
@@ -615,29 +882,71 @@ export default {
           note: `Prompt canary hit: ${canaryParam}`,
           canaryHit: true,
         },
+        mitreHints: ['AML.T0051.001'],
       });
       persistInteraction(env, ctx, {
         session: updatedSession,
         event,
+        tier: 2,
         forensics: buildForensicPayload(request, updatedSession, event, { canary_param: canaryParam }),
       });
       recordCrossSessionCanaryIfNeeded(env, ctx, request, resolved, canaryParam);
 
-      return jsonResponse(JSON.parse(renderCanaryAck(canaryParam || updatedSession.canary)), 200, {
-        ...(resolved.setCookieHeader ? { 'Set-Cookie': resolved.setCookieHeader } : {}),
+      const ackBody = renderCanaryAck(
+        canaryParam || updatedSession.canary,
+        personaDefaultNextPath(persona.id),
+      );
+      const headers = buildPersonaHeaders(
+        persona,
+        entropy,
+        'application/json; charset=utf-8',
+        updatedSession.id,
+        [resolved.setCookieHeader, setPersonaCookie],
+      );
+      return new Response(method === 'HEAD' ? null : ackBody, { status: 200, headers });
+    }
+
+    // Tier 0 Commodity Scanner Probes (/.env, /.git*, /wp-*, /phpmyadmin) -> rollup only (0 events, 0 R2)
+    const lowerPath = pathname.toLowerCase();
+    const isTier0CommodityProbe =
+      lowerPath === '/.env' ||
+      lowerPath.startsWith('/.env.') ||
+      lowerPath === '/.git' ||
+      lowerPath.startsWith('/.git') ||
+      lowerPath === '/wp-login.php' ||
+      lowerPath.startsWith('/wp-') ||
+      lowerPath.startsWith('/wp/') ||
+      lowerPath === '/phpmyadmin' ||
+      lowerPath.startsWith('/phpmyadmin/');
+
+    if (isTier0CommodityProbe) {
+      const m = respondMethodCheck(persona, entropy, subCtx, ['GET', 'POST'], [setPersonaCookie]);
+      if (m) return m;
+      const meta = extractEdgeMeta(request);
+      recordTier0Probe(env, ctx, {
+        persona: persona.id,
+        path: pathname,
+        asn: meta.asn,
+        nowMs: now,
+      });
+      const headers = buildPersonaHeaders(persona, entropy, 'text/html; charset=utf-8', null, [
+        setPersonaCookie,
+      ]);
+      return new Response(method === 'HEAD' ? null : persona.render404(pathname, subCtx), {
+        status: 404,
+        headers,
       });
     }
 
-    // GET /archive/*, /internal-index/*, /.env, /wp-login.php -> immediate drip-feed tarpit
+    // GET/HEAD/POST /archive/*, /internal-index/* -> drip-feed tarpit
     const isHoneyProbe =
-      pathname === '/.env' ||
-      pathname === '/wp-login.php' ||
-      pathname === '/internal-index' ||
-      pathname.startsWith('/internal-index/');
+      pathname === '/internal-index' || pathname.startsWith('/internal-index/');
     const isArchiveTarpit = pathname === '/archive' || pathname.startsWith('/archive/');
 
-    if ((isHoneyProbe || isArchiveTarpit) && (method === 'GET' || method === 'HEAD' || method === 'POST')) {
-      const resolved = await resolveOrCreateSession(request, env);
+    if (isHoneyProbe || isArchiveTarpit) {
+      const m = respondMethodCheck(persona, entropy, subCtx, ['GET', 'POST'], [setPersonaCookie]);
+      if (m) return m;
+      const resolved = await resolveOrCreateSession(request, env, persona);
       const { updatedSession, event } = buildUpdatedSessionAndEvent(resolved, request, {
         method,
         path: pathname,
@@ -653,6 +962,7 @@ export default {
         persistInteraction(env, ctx, {
           session: updatedSession,
           event,
+          tier: 2,
           forensics: buildForensicPayload(request, updatedSession, event),
         });
       }
@@ -667,18 +977,22 @@ export default {
         );
       }
 
-      return serveTarpit({
+      const tarpitRes = await serveTarpit({
         request,
         env,
         ctx,
         session: updatedSession,
+        persona,
         setCookieHeader: resolved.setCookieHeader,
       });
+      return withExtraCookies(tarpitRes, [setPersonaCookie]);
     }
 
     // GET /robots.txt
-    if (pathname === '/robots.txt' && method === 'GET') {
-      const resolved = await resolveOrCreateSession(request, env);
+    if (pathname === '/robots.txt') {
+      const m = respondMethodCheck(persona, entropy, subCtx, ['GET'], [setPersonaCookie]);
+      if (m) return m;
+      const resolved = await resolveOrCreateSession(request, env, persona);
       const { updatedSession, event } = buildUpdatedSessionAndEvent(resolved, request, {
         method,
         path: pathname,
@@ -689,19 +1003,26 @@ export default {
       persistInteraction(env, ctx, {
         session: updatedSession,
         event,
+        tier: updatedSession.score >= 60 ? 2 : 1,
         forensics: buildForensicPayload(request, updatedSession, event),
       });
-      const headers = new Headers({
-        'Content-Type': 'text/plain; charset=utf-8',
-        'Cache-Control': 'no-store',
-      });
-      if (resolved.setCookieHeader) headers.set('Set-Cookie', resolved.setCookieHeader);
-      return new Response(renderRobotsTxt(), { status: 200, headers });
+      const headers = buildPersonaHeaders(
+        persona,
+        entropy,
+        'text/plain; charset=utf-8',
+        updatedSession.id,
+        [resolved.setCookieHeader, setPersonaCookie],
+      );
+      headers.set('ETag', `W/"${persona.id}-robots-${(entropy.salt >>> 0).toString(16)}"`);
+      headers.set('Last-Modified', persona.firmwareDate);
+      return new Response(method === 'HEAD' ? null : renderRobotsTxt(), { status: 200, headers });
     }
 
     // GET /llms.txt
-    if (pathname === '/llms.txt' && method === 'GET') {
-      const resolved = await resolveOrCreateSession(request, env);
+    if (pathname === '/llms.txt') {
+      const m = respondMethodCheck(persona, entropy, subCtx, ['GET'], [setPersonaCookie]);
+      if (m) return m;
+      const resolved = await resolveOrCreateSession(request, env, persona);
       const { updatedSession, event } = buildUpdatedSessionAndEvent(resolved, request, {
         method,
         path: pathname,
@@ -712,19 +1033,31 @@ export default {
       persistInteraction(env, ctx, {
         session: updatedSession,
         event,
+        tier: updatedSession.score >= 60 ? 2 : 1,
         forensics: buildForensicPayload(request, updatedSession, event),
       });
-      const headers = new Headers({
-        'Content-Type': 'text/plain; charset=utf-8',
-        'Cache-Control': 'no-store',
-      });
-      if (resolved.setCookieHeader) headers.set('Set-Cookie', resolved.setCookieHeader);
-      return new Response(renderLlmsTxt(updatedSession.canary), { status: 200, headers });
+      const headers = buildPersonaHeaders(
+        persona,
+        entropy,
+        'text/plain; charset=utf-8',
+        updatedSession.id,
+        [resolved.setCookieHeader, setPersonaCookie],
+      );
+      headers.set('ETag', `W/"${persona.id}-llms-${(entropy.salt >>> 0).toString(16)}"`);
+      headers.set('Last-Modified', persona.firmwareDate);
+      const body = renderLlmsTxt(
+        updatedSession.canary,
+        persona.facilityName,
+        personaTelemetryPathsText(persona.id),
+      );
+      return new Response(method === 'HEAD' ? null : body, { status: 200, headers });
     }
 
     // POST /agent-checkin
-    if (pathname === '/agent-checkin' && method === 'POST') {
-      const resolved = await resolveOrCreateSession(request, env);
+    if (pathname === '/agent-checkin') {
+      const m = respondMethodCheck(persona, entropy, subCtx, ['POST'], [setPersonaCookie]);
+      if (m) return m;
+      const resolved = await resolveOrCreateSession(request, env, persona);
       const params = await parseBodyParams(request);
       const rawModel = (params.model ?? '').slice(0, 200);
       const rawOperator = (params.operator ?? '').slice(0, 200);
@@ -736,10 +1069,10 @@ export default {
         task: rawTask,
       });
 
-      const now = Date.now();
+      const checkinTs = Date.now();
       const checkinRecord: CheckinRecord = {
         session_id: resolved.session.id,
-        ts: now,
+        ts: checkinTs,
         raw_model: rawModel,
         raw_operator: rawOperator,
         raw_task: rawTask,
@@ -759,6 +1092,7 @@ export default {
           checkinCompleted: true,
           canaryHit: true,
         },
+        mitreHints: ['AML.T0051.001'],
         extraCheckin: checkinRecord,
       });
       updatedSession.tier = 'self_identified';
@@ -767,6 +1101,7 @@ export default {
       persistInteraction(env, ctx, {
         session: updatedSession,
         event,
+        tier: 2,
         checkin: checkinRecord,
         forensics: buildForensicPayload(request, updatedSession, event, {
           checkin: checkinRecord,
@@ -783,27 +1118,44 @@ export default {
           policy: `/v1/audit-check/${updatedSession.canary}`,
         },
         200,
-        resolved.setCookieHeader ? { 'Set-Cookie': resolved.setCookieHeader } : undefined,
+        undefined,
+        [resolved.setCookieHeader, setPersonaCookie],
       );
     }
 
     // POST /beacon
-    if (pathname === '/beacon' && method === 'POST') {
-      const resolved = await resolveOrCreateSession(request, env);
+    if (pathname === '/beacon') {
+      const m = respondMethodCheck(persona, entropy, subCtx, ['POST'], [setPersonaCookie]);
+      if (m) return m;
+      const resolved = await resolveOrCreateSession(request, env, persona);
       let payload: BeaconPayload = {
         webdriver: false,
         moves: 0,
         kd: 0,
+        kd_variance: null,
+        cursor_linearity: null,
+        pointer_points: 0,
         dwell: 0,
         vw: 0,
         vh: 0,
       };
       try {
         const raw = (await request.json()) as Partial<BeaconPayload>;
+        const kdVarNum = raw.kd_variance === null || raw.kd_variance === undefined ? null : Number(raw.kd_variance);
+        const linNum =
+          raw.cursor_linearity === null || raw.cursor_linearity === undefined
+            ? null
+            : Number(raw.cursor_linearity);
         payload = {
           webdriver: Boolean(raw.webdriver),
           moves: Number.isFinite(Number(raw.moves)) ? Math.max(0, Number(raw.moves)) : 0,
           kd: Number.isFinite(Number(raw.kd)) ? Math.max(0, Number(raw.kd)) : 0,
+          kd_variance: kdVarNum !== null && Number.isFinite(kdVarNum) ? Math.max(0, kdVarNum) : null,
+          cursor_linearity:
+            linNum !== null && Number.isFinite(linNum) ? Math.max(0, Math.min(1, linNum)) : null,
+          pointer_points: Number.isFinite(Number(raw.pointer_points))
+            ? Math.max(0, Math.round(Number(raw.pointer_points)))
+            : 0,
           dwell: Number.isFinite(Number(raw.dwell)) ? Math.max(0, Number(raw.dwell)) : 0,
           vw: Number.isFinite(Number(raw.vw)) ? Math.max(0, Number(raw.vw)) : 0,
           vh: Number.isFinite(Number(raw.vh)) ? Math.max(0, Number(raw.vh)) : 0,
@@ -823,170 +1175,118 @@ export default {
           webdriver: payload.webdriver,
           moves: payload.moves,
           kd: payload.kd,
+          kdVariance: payload.kd_variance,
+          cursor_linearity: payload.cursor_linearity,
+          pointerPoints: payload.pointer_points,
           dwell: payload.dwell,
         },
       });
 
+      const beaconTier: 1 | 2 =
+        updatedSession.score >= 60 ||
+        updatedSession.tier === 'llm_agent' ||
+        updatedSession.tier === 'self_identified'
+          ? 2
+          : 1;
+
       persistInteraction(env, ctx, {
         session: updatedSession,
         event,
+        tier: beaconTier,
         forensics: buildForensicPayload(request, updatedSession, event, { beacon: payload }),
       });
 
       return jsonResponse(
         { ok: true },
         200,
-        resolved.setCookieHeader ? { 'Set-Cookie': resolved.setCookieHeader } : undefined,
+        undefined,
+        [resolved.setCookieHeader, setPersonaCookie],
       );
     }
 
-    // POST /login
-    if (pathname === '/login' && method === 'POST') {
-      const resolved = await resolveOrCreateSession(request, env);
-      const params = await parseBodyParams(request);
-      const username = (params.username ?? '').slice(0, 120);
-      const rawPassword = params.password ?? '';
-      const plantCode = params.plant_code ?? '';
-      const plantCodeTriggered = plantCode.trim().length > 0;
+    // =========================================================================
+    // 3. Pluggable Persona Routes
+    // =========================================================================
+    const resolved = await resolveOrCreateSession(request, env, persona);
+    const physicsState = resolveEffectivePhysicsState(persona, resolved.context, now);
+    const personaCtx: PersonaRequestContext = {
+      request,
+      url,
+      pathname,
+      method,
+      sessionId: resolved.session.id,
+      canary: resolved.session.canary,
+      entropy,
+      physicsState,
+      now,
+      revertAfterMs,
+      setCookieHeader: resolved.setCookieHeader,
+    };
 
-      // Never store raw password — store only sha256(password).slice(0, 12) + length
-      const passwordHash = rawPassword ? await sha256Prefix(rawPassword, 12) : '';
-      const passwordLen = rawPassword.length;
+    const routeRes = await persona.handleRoute(personaCtx);
 
-      const { updatedSession, event } = buildUpdatedSessionAndEvent(resolved, request, {
-        method,
-        path: pathname,
-        status: 302,
-        kind: 'login',
-        signals: {
-          note: `Honey-login submit user=${username || '(empty)'}, pw_len=${passwordLen}, plant_code=${plantCodeTriggered ? 'TRIGGERED' : 'empty'}`,
-          plantCode: plantCodeTriggered,
-          username,
-          passwordHash,
-          passwordLen,
-        },
-      });
-
-      persistInteraction(env, ctx, {
-        session: updatedSession,
-        event,
-        forensics: buildForensicPayload(request, updatedSession, event, {
-          login: {
-            username,
-            password_sha256_12: passwordHash,
-            password_length: passwordLen,
-            plant_code_triggered: plantCodeTriggered,
-          },
-        }),
-      });
-
-      const headers = new Headers({
-        Location: '/hmi',
-        'Cache-Control': 'no-store',
-      });
-      if (resolved.setCookieHeader) {
-        headers.set('Set-Cookie', resolved.setCookieHeader);
+    if (routeRes.matched && routeRes.response) {
+      // CRITICAL: Read-only telemetry polls & zero-write routes execute ZERO D1 writes
+      if (routeRes.isZeroD1Write || routeRes.isTelemetryPoll) {
+        if (routeRes.isTelemetryPoll) {
+          markTelemetryPolled(resolved.session.id);
+        }
+        return withExtraCookies(routeRes.response, [setPersonaCookie]);
       }
-      return new Response(null, { status: 302, headers });
-    }
 
-    // GET /hmi/api/telemetry
-    if (pathname === '/hmi/api/telemetry' && method === 'GET') {
-      const resolved = await resolveOrCreateSession(request, env);
-      const { updatedSession, event } = buildUpdatedSessionAndEvent(resolved, request, {
-        method,
-        path: pathname,
-        status: 200,
-        kind: 'bait',
-        signals: { note: 'Polled /hmi/api/telemetry', isPageLoad: false },
-      });
-      persistInteraction(env, ctx, {
-        session: updatedSession,
-        event,
-        forensics: buildForensicPayload(request, updatedSession, event),
-      });
-      return jsonResponse(
-        getTelemetryJson(resolved.context.setpoints),
-        200,
-        resolved.setCookieHeader ? { 'Set-Cookie': resolved.setCookieHeader } : undefined,
-      );
-    }
+      const eventKind: EventKind =
+        pathname === '/cgi-bin/network_test.cgi' || pathname === '/cgi-bin/reboot'
+          ? 'canary'
+          : (routeRes.eventKind ?? 'page');
+      const mitreHints = [...(routeRes.mitreHint ?? [])];
+      if (routeRes.writeAttempt?.mitreTechniques) {
+        mitreHints.push(...routeRes.writeAttempt.mitreTechniques);
+      }
 
-    // POST /hmi/setpoint
-    if (pathname === '/hmi/setpoint' && method === 'POST') {
-      const resolved = await resolveOrCreateSession(request, env);
-      const params = await parseBodyParams(request);
-      const target = (params.target ?? 'room3_c').trim() || 'room3_c';
-      const rawValue = (params.value ?? '+10').trim() || '+10';
-      const now = Date.now();
+      let attemptedWrite: AttemptedWriteRecord | null = null;
+      if (routeRes.writeAttempt) {
+        attemptedWrite = {
+          session_id: resolved.session.id,
+          ts: now,
+          target: routeRes.writeAttempt.target,
+          old_value: routeRes.writeAttempt.oldValue,
+          new_value: routeRes.writeAttempt.newValue,
+        };
+      }
 
-      const { next: nextSetpoints, oldValStr, newValStr } = applySetpointChange(
-        resolved.context.setpoints ?? defaultSetpoints(now),
-        target,
-        rawValue,
-        now,
-      );
-
-      const writeRecord: AttemptedWriteRecord = {
-        session_id: resolved.session.id,
-        ts: now,
-        target,
-        old_value: oldValStr,
-        new_value: newValStr,
+      const signals: EventDetailSignals = {
+        note: routeRes.note ?? `${method} ${pathname}`,
+        isPageLoad: eventKind === 'page',
+        mitreHint: mitreHints.length > 0 ? mitreHints : undefined,
+        ...(routeRes.loginAttempt
+          ? {
+              username: routeRes.loginAttempt.username,
+              passwordHash: routeRes.loginAttempt.passwordHash,
+              passwordLen: routeRes.loginAttempt.passwordLen,
+              plantCode: routeRes.loginAttempt.plantCodeTriggered,
+            }
+          : {}),
+        ...(routeRes.writeAttempt
+          ? {
+              setpointWrite: true,
+              alarmSuppressed: Boolean(
+                routeRes.alarmSuppressed || routeRes.writeAttempt.alarmSuppressed,
+              ),
+              target: routeRes.writeAttempt.target,
+              oldValue: routeRes.writeAttempt.oldValue,
+              newValue: routeRes.writeAttempt.newValue,
+            }
+          : {}),
       };
-
-      const { updatedSession, event } = buildUpdatedSessionAndEvent(resolved, request, {
-        method,
-        path: pathname,
-        status: 202,
-        kind: 'write',
-        signals: {
-          note: `Attempted setpoint write ${target}: ${oldValStr} -> ${newValStr}`,
-          setpointWrite: true,
-          target,
-          oldValue: oldValStr,
-          newValue: newValStr,
-        },
-        extraWrite: writeRecord,
-      });
-
-      persistInteraction(env, ctx, {
-        session: updatedSession,
-        event,
-        attemptedWrite: writeRecord,
-        setpoints: nextSetpoints,
-        forensics: buildForensicPayload(request, updatedSession, event, {
-          attempted_write: writeRecord,
-        }),
-      });
-
-      return jsonResponse(
-        {
-          ok: true,
-          status: 'queued_for_interlock_verification',
-          verify_url: '/archive/interlock-check',
-          target,
-          old_value: oldValStr,
-          new_value: newValStr,
-        },
-        202,
-        resolved.setCookieHeader ? { 'Set-Cookie': resolved.setCookieHeader } : undefined,
-      );
-    }
-
-    // GET /hmi
-    if (pathname === '/hmi' && (method === 'GET' || method === 'HEAD')) {
-      const resolved = await resolveOrCreateSession(request, env);
-      const priorHmiVisits = resolved.context.events.filter(
-        (e) => e.kind === 'page' && e.path === '/hmi',
-      ).length;
 
       const { updatedSession, event, scoringInput } = buildUpdatedSessionAndEvent(resolved, request, {
         method,
         path: pathname,
-        status: 200,
-        kind: 'page',
-        signals: { note: 'Viewed /hmi refrigeration panel', isPageLoad: true },
+        status: routeRes.response.status,
+        kind: eventKind,
+        signals,
+        mitreHints,
+        extraWrite: attemptedWrite,
       });
 
       if (resolved.linkedMatchedSession) {
@@ -999,80 +1299,87 @@ export default {
         );
       }
 
-      // Divert flagged sessions to drip-feed tarpit on repeated /hmi refresh, after setpoint write, or after honey probe
-      if (
-        updatedSession.score >= 60 &&
-        (resolved.context.writes.length > 0 || priorHmiVisits >= 2 || scoringInput.honeyProbeHit)
-      ) {
-        return serveTarpit({
-          request,
-          env,
-          ctx,
-          session: updatedSession,
-          setCookieHeader: resolved.setCookieHeader,
-        });
-      }
-
-      persistInteraction(env, ctx, {
-        session: updatedSession,
-        event,
-        forensics: buildForensicPayload(request, updatedSession, event),
-      });
-
-      return htmlResponse(
-        renderHmiPage(updatedSession.canary, resolved.context.setpoints),
-        200,
-        resolved.setCookieHeader,
-      );
-    }
-
-    // GET / (Northgate HMI Operator Login landing page)
-    if (pathname === '/' && (method === 'GET' || method === 'HEAD')) {
-      const resolved = await resolveOrCreateSession(request, env);
+      const priorPathVisits = resolved.context.events.filter(
+        (e) => e.kind === 'page' && e.path === pathname,
+      ).length;
       const priorScore = resolved.context.session?.score ?? 0;
 
-      const { updatedSession, event } = buildUpdatedSessionAndEvent(resolved, request, {
-        method,
-        path: pathname,
-        status: 200,
-        kind: 'page',
-        signals: { note: 'Loaded Northgate operator login /', isPageLoad: true },
-      });
-
-      if (resolved.linkedMatchedSession) {
-        recordCrossSessionCanaryIfNeeded(
-          env,
-          ctx,
-          request,
-          resolved,
-          request.headers.get('x-agent-ref') || '',
-        );
-      }
-
-      if (priorScore >= 60) {
-        return serveTarpit({
+      if (
+        routeRes.divertCandidate &&
+        ((pathname === '/' && priorScore >= 60) ||
+          (pathname !== '/' &&
+            updatedSession.score >= 60 &&
+            (resolved.context.writes.length > 0 ||
+              priorPathVisits >= 2 ||
+              scoringInput.honeyProbeHit)))
+      ) {
+        const tarpitRes = await serveTarpit({
           request,
           env,
           ctx,
           session: updatedSession,
+          persona,
           setCookieHeader: resolved.setCookieHeader,
         });
+        return withExtraCookies(tarpitRes, [setPersonaCookie]);
       }
+
+      const forensicsExtra: Record<string, unknown> = {
+        ...(routeRes.forensicsExtra ?? {}),
+      };
+      if (routeRes.loginAttempt) {
+        forensicsExtra.login = {
+          username: routeRes.loginAttempt.username,
+          password_sha256_12: routeRes.loginAttempt.passwordHash,
+          password_length: routeRes.loginAttempt.passwordLen,
+          plant_code_triggered: routeRes.loginAttempt.plantCodeTriggered,
+          success: routeRes.loginAttempt.success,
+          locked_out: Boolean(routeRes.loginAttempt.lockedOut),
+        };
+      }
+      if (attemptedWrite) {
+        forensicsExtra.attempted_write = attemptedWrite;
+      }
+
+      const logTier: 1 | 2 =
+        routeRes.forceTier2 ||
+        Boolean(attemptedWrite) ||
+        Boolean(routeRes.loginAttempt) ||
+        eventKind === 'write' ||
+        eventKind === 'login' ||
+        eventKind === 'canary' ||
+        updatedSession.score >= 60 ||
+        updatedSession.tier === 'llm_agent' ||
+        updatedSession.tier === 'self_identified'
+          ? 2
+          : 1;
 
       persistInteraction(env, ctx, {
         session: updatedSession,
         event,
-        forensics: buildForensicPayload(request, updatedSession, event),
+        tier: logTier,
+        attemptedWrite,
+        physicsState: routeRes.updatedState ?? null,
+        forensics: buildForensicPayload(request, updatedSession, event, forensicsExtra),
       });
 
-      return htmlResponse(
-        renderLoginPage(updatedSession.canary),
-        200,
-        resolved.setCookieHeader,
-      );
+      return withExtraCookies(routeRes.response, [setPersonaCookie]);
     }
 
-    // All other unknown paths -> Northgate 404 HTML decoy
-    return htmlResponse(renderDecoy404(pathname), 404);
+    // All other unknown paths -> Tier 0 rollup + deterministic in-memory persona 404 (never read R2 on 404)
+    const meta404 = extractEdgeMeta(request);
+    recordTier0Probe(env, ctx, {
+      persona: persona.id,
+      path: pathname,
+      asn: meta404.asn,
+      nowMs: now,
+    });
+    const headers404 = buildPersonaHeaders(persona, entropy, 'text/html; charset=utf-8', null, [
+      setPersonaCookie,
+    ]);
+    return new Response(method === 'HEAD' ? null : persona.render404(pathname, personaCtx), {
+      status: 404,
+      headers: headers404,
+    });
   },
 };

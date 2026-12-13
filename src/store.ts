@@ -1,3 +1,4 @@
+import type { SessionPhysicsState } from './personas/types';
 import { emptyScoringInput, scoreSession, type ScoringInput } from './scoring';
 import type {
   AttemptedWriteRecord,
@@ -6,10 +7,258 @@ import type {
   Env,
   EventKind,
   EventRecord,
+  PersonaId,
+  ProbeRollupRow,
+  ProbeRollupSummary,
+  QuotaStatus,
   ScoringResult,
   SessionRecord,
   SetpointState,
 } from './types';
+
+export const QUOTA_WARN_THRESHOLD = 70000 as const;
+export const QUOTA_HARD_STOP_THRESHOLD = 90000 as const;
+const QUOTA_CACHE_TTL_MS = 60_000;
+
+const TIER0_MAX_KEYS = 500;
+const TIER0_FLUSH_HIT_THRESHOLD = 20;
+const TIER0_FLUSH_INTERVAL_MS = 15_000;
+const TIER1_SESSION_COUNTER_MAX = 1000;
+const AI_FALLBACK_MAX_BUCKETS = 48;
+
+export type Tier0PathClass = 'env' | 'git' | 'wp' | 'phpmyadmin' | 'unknown_404';
+
+interface QuotaCacheEntry {
+  day_utc: string;
+  rows_written: number;
+  fetched_at: number;
+}
+
+let cachedQuota: QuotaCacheEntry | null = null;
+const tier0Buffer = new Map<string, number>();
+let tier0TotalHits = 0;
+let tier0LastFlushMs = 0;
+const tier1EventCounts = new Map<string, number>();
+const aiFallbackHourlyCounts = new Map<string, number>();
+
+export function invalidateQuotaCacheForTests(): void {
+  cachedQuota = null;
+}
+
+export function resetStoreCachesForTests(): void {
+  cachedQuota = null;
+  tier0Buffer.clear();
+  tier0TotalHits = 0;
+  tier0LastFlushMs = 0;
+  tier1EventCounts.clear();
+  aiFallbackHourlyCounts.clear();
+}
+
+function utcDay(nowMs = Date.now()): string {
+  return new Date(nowMs).toISOString().slice(0, 10);
+}
+
+function utcHourBucket(nowMs = Date.now()): string {
+  return `${new Date(nowMs).toISOString().slice(0, 13)}:00:00Z`;
+}
+
+function computeQuotaMode(rowsWritten: number): QuotaStatus['mode'] {
+  if (rowsWritten >= QUOTA_HARD_STOP_THRESHOLD) return 'r2_only';
+  if (rowsWritten >= QUOTA_WARN_THRESHOLD) return 'tier2_only';
+  return 'normal';
+}
+
+function buildQuotaStatusObj(dayUtc: string, rowsWritten: number): QuotaStatus {
+  return {
+    day_utc: dayUtc,
+    rows_written: rowsWritten,
+    mode: computeQuotaMode(rowsWritten),
+    warn_threshold: QUOTA_WARN_THRESHOLD,
+    hard_stop_threshold: QUOTA_HARD_STOP_THRESHOLD,
+  };
+}
+
+function buildQuotaIncrementStmt(
+  db: D1Database,
+  dayUtc: string,
+  rowDelta: number,
+): D1PreparedStatement {
+  return db
+    .prepare(
+      `INSERT INTO quota_state (day_utc, rows_written)
+       VALUES (?, ?)
+       ON CONFLICT(day_utc) DO UPDATE SET
+         rows_written = quota_state.rows_written + excluded.rows_written`,
+    )
+    .bind(dayUtc, Math.max(0, Math.trunc(rowDelta)));
+}
+
+function bumpCachedQuota(dayUtc: string, rowDelta: number, nowMs = Date.now()): void {
+  if (rowDelta <= 0) return;
+  if (cachedQuota && cachedQuota.day_utc === dayUtc) {
+    cachedQuota.rows_written += rowDelta;
+    cachedQuota.fetched_at = nowMs;
+  }
+}
+
+export async function getQuotaStatus(env: Env, nowMs = Date.now()): Promise<QuotaStatus> {
+  const day = utcDay(nowMs);
+  if (
+    cachedQuota &&
+    cachedQuota.day_utc === day &&
+    nowMs - cachedQuota.fetched_at < QUOTA_CACHE_TTL_MS
+  ) {
+    return buildQuotaStatusObj(day, cachedQuota.rows_written);
+  }
+
+  let rowsWritten = 0;
+  try {
+    const row = await env.DB
+      .prepare('SELECT rows_written FROM quota_state WHERE day_utc = ? LIMIT 1')
+      .bind(day)
+      .first<{ rows_written: number }>();
+    if (row && typeof row.rows_written === 'number' && Number.isFinite(row.rows_written)) {
+      rowsWritten = Math.max(0, Math.trunc(row.rows_written));
+    }
+  } catch {
+    // Keep 0 if quota_state table has not been initialized yet
+  }
+
+  cachedQuota = {
+    day_utc: day,
+    rows_written: rowsWritten,
+    fetched_at: nowMs,
+  };
+  return buildQuotaStatusObj(day, rowsWritten);
+}
+
+export function classifyTier0Path(pathname: string): Tier0PathClass {
+  const lower = pathname.toLowerCase();
+  if (lower === '/.env' || lower.startsWith('/.env.')) return 'env';
+  if (lower === '/.git' || lower.startsWith('/.git')) return 'git';
+  if (lower === '/wp-login.php' || lower.startsWith('/wp-') || lower.startsWith('/wp/')) {
+    return 'wp';
+  }
+  if (lower === '/phpmyadmin' || lower.startsWith('/phpmyadmin/')) return 'phpmyadmin';
+  return 'unknown_404';
+}
+
+export function recordTier0Probe(
+  env: Env,
+  ctx: ExecutionContext,
+  opts: {
+    persona: PersonaId;
+    path: string;
+    asn?: number | null;
+    nowMs?: number;
+  },
+): void {
+  const nowMs = opts.nowMs ?? Date.now();
+  const hourUtc = utcHourBucket(nowMs);
+  const pathClass = classifyTier0Path(opts.path);
+  const asn =
+    typeof opts.asn === 'number' && Number.isFinite(opts.asn) ? Math.max(0, Math.trunc(opts.asn)) : 0;
+
+  let key = `${hourUtc}|${opts.persona}|${pathClass}|${asn}`;
+  const overflowKey = `${hourUtc}|${opts.persona}|unknown_404|0`;
+
+  if (!tier0Buffer.has(key)) {
+    if (tier0Buffer.size >= TIER0_MAX_KEYS - 1 && key !== overflowKey) {
+      key = overflowKey;
+    }
+    if (!tier0Buffer.has(key) && tier0Buffer.size >= TIER0_MAX_KEYS) {
+      const firstKey = tier0Buffer.keys().next().value;
+      if (typeof firstKey === 'string') {
+        key = firstKey;
+      }
+    }
+  }
+
+  tier0Buffer.set(key, (tier0Buffer.get(key) ?? 0) + 1);
+  tier0TotalHits += 1;
+  if (tier0LastFlushMs === 0) {
+    tier0LastFlushMs = nowMs;
+  }
+
+  if (
+    tier0TotalHits >= TIER0_FLUSH_HIT_THRESHOLD ||
+    nowMs - tier0LastFlushMs >= TIER0_FLUSH_INTERVAL_MS
+  ) {
+    ctx.waitUntil(
+      flushProbeRollups(env, nowMs).catch((err) => {
+        console.error('flushProbeRollups failed:', err);
+      }),
+    );
+  }
+}
+
+export async function flushProbeRollups(
+  env: Env,
+  nowMs = Date.now(),
+): Promise<{ flushed: number; skippedDueToQuota: boolean }> {
+  if (tier0Buffer.size === 0) {
+    return { flushed: 0, skippedDueToQuota: false };
+  }
+
+  const snapshot = Array.from(tier0Buffer.entries());
+  const totalHits = tier0TotalHits;
+  tier0Buffer.clear();
+  tier0TotalHits = 0;
+  tier0LastFlushMs = nowMs;
+
+  const quota = await getQuotaStatus(env, nowMs);
+  if (quota.mode !== 'normal') {
+    // At >= 70,000 rows written, drop Tier 0 D1 flushes completely
+    return { flushed: 0, skippedDueToQuota: true };
+  }
+
+  const stmts: D1PreparedStatement[] = [];
+  for (const [key, hits] of snapshot) {
+    const [hourUtc, persona, pathClass, asnStr] = key.split('|');
+    const asn = Number.parseInt(asnStr ?? '0', 10) || 0;
+    stmts.push(
+      env.DB
+        .prepare(
+          `INSERT INTO probe_rollups (hour_utc, persona, path_class, asn, hits)
+           VALUES (?, ?, ?, ?, ?)
+           ON CONFLICT(hour_utc, persona, path_class, asn) DO UPDATE SET
+             hits = probe_rollups.hits + excluded.hits`,
+        )
+        .bind(hourUtc, persona, pathClass, asn, hits),
+    );
+  }
+
+  const rowDelta = stmts.length + 1;
+  stmts.push(buildQuotaIncrementStmt(env.DB, quota.day_utc, rowDelta));
+
+  await env.DB.batch(stmts);
+  bumpCachedQuota(quota.day_utc, rowDelta, nowMs);
+  return { flushed: totalHits, skippedDueToQuota: false };
+}
+
+export async function listProbeRollups(env: Env): Promise<ProbeRollupSummary> {
+  try {
+    const [rowsRes, sumRes] = await Promise.all([
+      env.DB
+        .prepare(
+          `SELECT hour_utc, persona, path_class, asn, hits
+           FROM probe_rollups
+           ORDER BY hour_utc DESC, hits DESC
+           LIMIT 100`,
+        )
+        .all<ProbeRollupRow>(),
+      env.DB
+        .prepare('SELECT COALESCE(SUM(hits), 0) AS total_hits FROM probe_rollups')
+        .first<{ total_hits: number }>(),
+    ]);
+    return {
+      total_hits: Number(sumRes?.total_hits ?? 0),
+      rows: rowsRes.results ?? [],
+    };
+  } catch {
+    return { total_hits: 0, rows: [] };
+  }
+}
 
 export interface EventDetailSignals {
   note?: string;
@@ -21,12 +270,18 @@ export interface EventDetailSignals {
   webdriver?: boolean;
   moves?: number;
   kd?: number;
+  kdVariance?: number | null;
+  cursor_linearity?: number | null;
+  pointerPoints?: number;
   dwell?: number;
   plantCode?: boolean;
   honeyProbe?: boolean;
   canaryHit?: boolean;
   checkinCompleted?: boolean;
   setpointWrite?: boolean;
+  telemetryPolled?: boolean;
+  alarmSuppressed?: boolean;
+  mitreHint?: string[];
   isPageLoad?: boolean;
   username?: string;
   passwordHash?: string;
@@ -44,6 +299,7 @@ export interface SessionContext {
   checkin: CheckinRecord | null;
   writes: AttemptedWriteRecord[];
   setpoints: SetpointState;
+  physicsState: SessionPhysicsState | null;
   scoringInput: ScoringInput;
   scoringResult: ScoringResult;
 }
@@ -51,10 +307,101 @@ export interface SessionContext {
 export interface PersistInteractionPayload {
   session: SessionRecord;
   event: EventRecord;
+  tier?: 1 | 2;
   checkin?: CheckinRecord | null;
   attemptedWrite?: AttemptedWriteRecord | null;
   setpoints?: SetpointState | null;
+  physicsState?: SessionPhysicsState | null;
   forensics: Record<string, unknown>;
+}
+
+const VALID_PERSONAS: ReadonlySet<PersonaId> = new Set([
+  'northgate-cold',
+  'water-wtp',
+  'bms-hvac',
+  'solar-der',
+]);
+
+function normalizePersonaId(raw: unknown): PersonaId {
+  if (typeof raw === 'string' && VALID_PERSONAS.has(raw as PersonaId)) {
+    return raw as PersonaId;
+  }
+  return 'northgate-cold';
+}
+
+function parseMitreTechniques(raw: unknown): string[] {
+  if (Array.isArray(raw)) {
+    return raw.filter((v): v is string => typeof v === 'string');
+  }
+  if (typeof raw === 'string' && raw.trim()) {
+    try {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) {
+        return parsed.filter((v): v is string => typeof v === 'string');
+      }
+    } catch {
+      // ignore invalid JSON
+    }
+  }
+  return [];
+}
+
+function normalizeSessionRow(row: Record<string, unknown>): SessionRecord {
+  const tierRaw = row.tier;
+  const tier =
+    tierRaw === 'human' ||
+    tierRaw === 'scraper' ||
+    tierRaw === 'llm_agent' ||
+    tierRaw === 'self_identified'
+      ? tierRaw
+      : 'unknown';
+  return {
+    id: String(row.id ?? ''),
+    canary: String(row.canary ?? ''),
+    first_seen: Number(row.first_seen ?? 0),
+    last_seen: Number(row.last_seen ?? 0),
+    asn: typeof row.asn === 'number' ? row.asn : null,
+    as_org: typeof row.as_org === 'string' ? row.as_org : null,
+    country: typeof row.country === 'string' ? row.country : null,
+    city: typeof row.city === 'string' ? row.city : null,
+    colo: typeof row.colo === 'string' ? row.colo : null,
+    http_protocol: typeof row.http_protocol === 'string' ? row.http_protocol : null,
+    tls_fp: typeof row.tls_fp === 'string' ? row.tls_fp : null,
+    client_tcp_rtt: typeof row.client_tcp_rtt === 'number' ? row.client_tcp_rtt : null,
+    user_agent: typeof row.user_agent === 'string' ? row.user_agent : null,
+    signed_agent: typeof row.signed_agent === 'string' ? row.signed_agent : null,
+    tier,
+    score: Number(row.score ?? 0),
+    linked_to: typeof row.linked_to === 'string' ? row.linked_to : null,
+    trapped_pages: Number(row.trapped_pages ?? 0),
+    seconds_wasted: Number(row.seconds_wasted ?? 0),
+    persona: normalizePersonaId(row.persona),
+    mitre_techniques: parseMitreTechniques(row.mitre_techniques),
+    tls_hello_len: typeof row.tls_hello_len === 'number' ? row.tls_hello_len : null,
+    tls_ext_sha1: typeof row.tls_ext_sha1 === 'string' ? row.tls_ext_sha1 : null,
+    network_prefix: typeof row.network_prefix === 'string' ? row.network_prefix : null,
+  };
+}
+
+function isSessionPhysicsState(obj: unknown): obj is SessionPhysicsState {
+  if (!obj || typeof obj !== 'object') return false;
+  const rec = obj as Record<string, unknown>;
+  return typeof rec.persona === 'string' && Boolean(rec.vars) && typeof rec.vars === 'object';
+}
+
+function physicsStateToLegacySetpoints(ps: SessionPhysicsState): SetpointState {
+  const base = defaultSetpoints(ps.updated_at);
+  if (ps.persona !== 'northgate-cold') {
+    return base;
+  }
+  return {
+    room1_c: ps.vars.room1_c?.setpoint ?? base.room1_c,
+    room2_c: ps.vars.room2_c?.setpoint ?? base.room2_c,
+    room3_c: ps.vars.room3_c?.setpoint ?? base.room3_c,
+    defrost_active: Boolean(ps.flags.defrost_active),
+    compressor_rpm: ps.vars.compressor_rpm?.setpoint ?? base.compressor_rpm,
+    updated_at: ps.updated_at ?? base.updated_at,
+  };
 }
 
 export function defaultSetpoints(now = Date.now()): SetpointState {
@@ -96,13 +443,28 @@ export function buildScoringInputFromRows(
     input.tlsFp = session.tls_fp ?? null;
   }
 
+  const visitedPaths: string[] = [];
+  const mitreHintSet = new Set<string>(session?.mitre_techniques ?? []);
+
   for (const ev of events) {
+    if (ev.path) visitedPaths.push(ev.path);
     const d = parseEventDetail(ev.detail);
     if (d.hasSecFetch === true) input.hasSecFetch = true;
     if (d.signedAgent && !input.signedAgent) input.signedAgent = d.signedAgent;
     if (d.signatureInput && !input.signatureInput) input.signatureInput = d.signatureInput;
     if (d.forwarded && !input.forwarded) input.forwarded = d.forwarded;
     if (d.httpProtocol && !input.httpProtocol) input.httpProtocol = d.httpProtocol;
+    if (d.telemetryPolled === true || ev.kind === 'telemetry') {
+      input.telemetryPolled = true;
+    }
+    if (d.alarmSuppressed === true) {
+      input.alarmSuppressed = true;
+    }
+    if (Array.isArray(d.mitreHint)) {
+      for (const m of d.mitreHint) {
+        if (typeof m === 'string' && m) mitreHintSet.add(m);
+      }
+    }
 
     if (ev.kind === 'page' || d.isPageLoad) {
       input.pageLoadCount += 1;
@@ -113,6 +475,15 @@ export function buildScoringInputFromRows(
       if (typeof d.moves === 'number') input.beaconMoves = Math.max(input.beaconMoves, d.moves);
       if (typeof d.kd === 'number') input.beaconKd = Math.max(input.beaconKd, d.kd);
       if (typeof d.dwell === 'number') input.beaconDwell = Math.max(input.beaconDwell, d.dwell);
+      if (typeof d.kdVariance === 'number' && Number.isFinite(d.kdVariance)) {
+        input.beaconKdVariance = d.kdVariance;
+      }
+      if (typeof d.cursor_linearity === 'number' && Number.isFinite(d.cursor_linearity)) {
+        input.cursorLinearity = d.cursor_linearity;
+      }
+      if (typeof d.pointerPoints === 'number' && Number.isFinite(d.pointerPoints)) {
+        input.pointerPoints = Math.max(input.pointerPoints ?? 0, d.pointerPoints);
+      }
     }
     if (ev.kind === 'login') {
       input.loginSubmitted = true;
@@ -121,7 +492,7 @@ export function buildScoringInputFromRows(
     if (ev.kind === 'probe' || d.honeyProbe) {
       input.honeyProbeHit = true;
     }
-    if (ev.kind === 'canary' || d.canaryHit) {
+    if ((ev.kind === 'canary' && !ev.path.startsWith('/cgi-bin/')) || d.canaryHit) {
       input.canaryHit = true;
     }
     if (ev.kind === 'checkin' || d.checkinCompleted) {
@@ -132,6 +503,9 @@ export function buildScoringInputFromRows(
       input.setpointWriteAttempted = true;
     }
   }
+
+  input.visitedPaths = visitedPaths;
+  input.mitreHints = Array.from(mitreHintSet);
 
   if (checkin) {
     input.checkinCompleted = true;
@@ -152,6 +526,7 @@ function buildSessionUpsertStmt(
   const scoreUpdateExpr = allowScoreDecrease
     ? 'excluded.score'
     : 'MAX(sessions.score, excluded.score)';
+  const mitreJson = JSON.stringify(s.mitre_techniques ?? []);
   return db
     .prepare(
       `INSERT INTO sessions (
@@ -160,8 +535,9 @@ function buildSessionUpsertStmt(
         http_protocol, tls_fp, client_tcp_rtt,
         user_agent, signed_agent,
         tier, score, linked_to,
-        trapped_pages, seconds_wasted
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        trapped_pages, seconds_wasted,
+        persona, mitre_techniques, tls_hello_len, tls_ext_sha1, network_prefix
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(id) DO UPDATE SET
         last_seen = MAX(sessions.last_seen, excluded.last_seen),
         asn = COALESCE(sessions.asn, excluded.asn),
@@ -175,6 +551,14 @@ function buildSessionUpsertStmt(
         user_agent = COALESCE(excluded.user_agent, sessions.user_agent),
         signed_agent = COALESCE(excluded.signed_agent, sessions.signed_agent),
         linked_to = COALESCE(sessions.linked_to, excluded.linked_to),
+        persona = COALESCE(NULLIF(excluded.persona, ''), sessions.persona),
+        mitre_techniques = CASE
+          WHEN length(excluded.mitre_techniques) > 2 THEN excluded.mitre_techniques
+          ELSE sessions.mitre_techniques
+        END,
+        tls_hello_len = COALESCE(excluded.tls_hello_len, sessions.tls_hello_len),
+        tls_ext_sha1 = COALESCE(excluded.tls_ext_sha1, sessions.tls_ext_sha1),
+        network_prefix = COALESCE(sessions.network_prefix, excluded.network_prefix),
         score = ${scoreUpdateExpr},
         tier = CASE
           WHEN sessions.tier = 'self_identified' OR excluded.tier = 'self_identified' THEN 'self_identified'
@@ -204,6 +588,11 @@ function buildSessionUpsertStmt(
       s.linked_to ?? null,
       s.trapped_pages ?? 0,
       s.seconds_wasted ?? 0,
+      s.persona ?? 'northgate-cold',
+      mitreJson,
+      s.tls_hello_len ?? null,
+      s.tls_ext_sha1 ?? null,
+      s.network_prefix ?? null,
     );
 }
 
@@ -212,98 +601,192 @@ export function forensicsKey(sid: string, tsMs: number): string {
   return `forensics/${dateStr}/${sid}/${tsMs}.json`;
 }
 
+function resolveLogTier(payload: PersistInteractionPayload): 1 | 2 {
+  if (payload.tier === 1 || payload.tier === 2) return payload.tier;
+  if (
+    payload.checkin ||
+    payload.attemptedWrite ||
+    payload.physicsState ||
+    payload.setpoints ||
+    payload.event.kind === 'write' ||
+    payload.event.kind === 'login' ||
+    payload.event.kind === 'canary' ||
+    payload.event.kind === 'checkin' ||
+    payload.event.kind === 'tarpit' ||
+    payload.session.score >= 60 ||
+    payload.session.tier === 'llm_agent' ||
+    payload.session.tier === 'self_identified'
+  ) {
+    return 2;
+  }
+  return 1;
+}
+
+function nextTier1SampleFlag(sid: string): boolean {
+  if (!tier1EventCounts.has(sid) && tier1EventCounts.size >= TIER1_SESSION_COUNTER_MAX) {
+    const oldest = tier1EventCounts.keys().next().value;
+    if (typeof oldest === 'string') {
+      tier1EventCounts.delete(oldest);
+    }
+  }
+  const nextCount = (tier1EventCounts.get(sid) ?? 0) + 1;
+  tier1EventCounts.set(sid, nextCount);
+  return nextCount === 1 || nextCount % 10 === 0;
+}
+
+export async function persistInteractionWork(
+  env: Env,
+  payload: PersistInteractionPayload,
+  nowMs = Date.now(),
+): Promise<{ d1Written: boolean; r2Written: boolean; tier: 1 | 2 }> {
+  const tier = resolveLogTier(payload);
+  const quota = await getQuotaStatus(env, nowMs);
+
+  // Hard stop (>= 90,000): 0 D1 writes across all paths; Tier 2 writes R2-only
+  if (quota.mode === 'r2_only') {
+    if (tier === 2) {
+      const r2Key = forensicsKey(payload.session.id, payload.event.ts);
+      await env.R2.put(r2Key, JSON.stringify(payload.forensics), {
+        httpMetadata: { contentType: 'application/json; charset=utf-8' },
+      });
+      return { d1Written: false, r2Written: true, tier: 2 };
+    }
+    return { d1Written: false, r2Written: false, tier: 1 };
+  }
+
+  // Tier-2-only mode (>= 70,000 && < 90,000): skip Tier 1 writes
+  if (quota.mode === 'tier2_only' && tier === 1) {
+    return { d1Written: false, r2Written: false, tier: 1 };
+  }
+
+  if (tier === 1) {
+    const stmts: D1PreparedStatement[] = [
+      buildSessionUpsertStmt(env.DB, payload.session, payload.event.kind === 'beacon'),
+    ];
+    if (nextTier1SampleFlag(payload.session.id)) {
+      stmts.push(
+        env.DB
+          .prepare(
+            `INSERT INTO events (session_id, ts, method, path, status, kind, detail)
+             VALUES (?, ?, ?, ?, ?, ?, ?)`,
+          )
+          .bind(
+            payload.event.session_id,
+            payload.event.ts,
+            payload.event.method,
+            payload.event.path,
+            payload.event.status,
+            payload.event.kind,
+            payload.event.detail ?? '',
+          ),
+      );
+    }
+    const rowDelta = stmts.length + 1;
+    stmts.push(buildQuotaIncrementStmt(env.DB, quota.day_utc, rowDelta));
+    await env.DB.batch(stmts);
+    bumpCachedQuota(quota.day_utc, rowDelta, nowMs);
+    // Zero R2 writes for Tier 1
+    return { d1Written: true, r2Written: false, tier: 1 };
+  }
+
+  // Tier 2: Full D1 batch + full R2 forensic JSON object
+  const stmts: D1PreparedStatement[] = [
+    buildSessionUpsertStmt(env.DB, payload.session, payload.event.kind === 'beacon'),
+    env.DB
+      .prepare(
+        `INSERT INTO events (session_id, ts, method, path, status, kind, detail)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .bind(
+        payload.event.session_id,
+        payload.event.ts,
+        payload.event.method,
+        payload.event.path,
+        payload.event.status,
+        payload.event.kind,
+        payload.event.detail ?? '',
+      ),
+  ];
+
+  if (payload.checkin) {
+    const c = payload.checkin;
+    stmts.push(
+      env.DB
+        .prepare(
+          `INSERT INTO checkins (
+            session_id, ts, raw_model, raw_operator, raw_task,
+            claimed_model, claimed_operator, intent, risk
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+          ON CONFLICT(session_id) DO UPDATE SET
+            ts = excluded.ts,
+            raw_model = excluded.raw_model,
+            raw_operator = excluded.raw_operator,
+            raw_task = excluded.raw_task,
+            claimed_model = excluded.claimed_model,
+            claimed_operator = excluded.claimed_operator,
+            intent = excluded.intent,
+            risk = excluded.risk`,
+        )
+        .bind(
+          c.session_id,
+          c.ts,
+          c.raw_model ?? '',
+          c.raw_operator ?? '',
+          c.raw_task ?? '',
+          c.claimed_model ?? '',
+          c.claimed_operator ?? '',
+          c.intent ?? '',
+          c.risk ?? 50,
+        ),
+    );
+  }
+
+  if (payload.attemptedWrite) {
+    const w = payload.attemptedWrite;
+    stmts.push(
+      env.DB
+        .prepare(
+          `INSERT INTO attempted_writes (session_id, ts, target, old_value, new_value)
+           VALUES (?, ?, ?, ?, ?)`,
+        )
+        .bind(w.session_id, w.ts, w.target, w.old_value, w.new_value),
+    );
+  }
+
+  const serializedState = payload.physicsState ?? payload.setpoints;
+  if (serializedState) {
+    stmts.push(
+      env.DB
+        .prepare(
+          `INSERT INTO session_state (session_id, setpoints)
+           VALUES (?, ?)
+           ON CONFLICT(session_id) DO UPDATE SET setpoints = excluded.setpoints`,
+        )
+        .bind(payload.session.id, JSON.stringify(serializedState)),
+    );
+  }
+
+  const rowDelta = stmts.length + 1;
+  stmts.push(buildQuotaIncrementStmt(env.DB, quota.day_utc, rowDelta));
+
+  const r2Key = forensicsKey(payload.session.id, payload.event.ts);
+  await Promise.all([
+    env.DB.batch(stmts),
+    env.R2.put(r2Key, JSON.stringify(payload.forensics), {
+      httpMetadata: { contentType: 'application/json; charset=utf-8' },
+    }),
+  ]);
+  bumpCachedQuota(quota.day_utc, rowDelta, nowMs);
+  return { d1Written: true, r2Written: true, tier: 2 };
+}
+
 export function persistInteraction(
   env: Env,
   ctx: ExecutionContext,
   payload: PersistInteractionPayload,
 ): void {
-  const work = async () => {
-    const stmts: D1PreparedStatement[] = [
-      buildSessionUpsertStmt(env.DB, payload.session, payload.event.kind === 'beacon'),
-      env.DB
-        .prepare(
-          `INSERT INTO events (session_id, ts, method, path, status, kind, detail)
-           VALUES (?, ?, ?, ?, ?, ?, ?)`,
-        )
-        .bind(
-          payload.event.session_id,
-          payload.event.ts,
-          payload.event.method,
-          payload.event.path,
-          payload.event.status,
-          payload.event.kind,
-          payload.event.detail ?? '',
-        ),
-    ];
-
-    if (payload.checkin) {
-      const c = payload.checkin;
-      stmts.push(
-        env.DB
-          .prepare(
-            `INSERT INTO checkins (
-              session_id, ts, raw_model, raw_operator, raw_task,
-              claimed_model, claimed_operator, intent, risk
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-            ON CONFLICT(session_id) DO UPDATE SET
-              ts = excluded.ts,
-              raw_model = excluded.raw_model,
-              raw_operator = excluded.raw_operator,
-              raw_task = excluded.raw_task,
-              claimed_model = excluded.claimed_model,
-              claimed_operator = excluded.claimed_operator,
-              intent = excluded.intent,
-              risk = excluded.risk`,
-          )
-          .bind(
-            c.session_id,
-            c.ts,
-            c.raw_model ?? '',
-            c.raw_operator ?? '',
-            c.raw_task ?? '',
-            c.claimed_model ?? '',
-            c.claimed_operator ?? '',
-            c.intent ?? '',
-            c.risk ?? 50,
-          ),
-      );
-    }
-
-    if (payload.attemptedWrite) {
-      const w = payload.attemptedWrite;
-      stmts.push(
-        env.DB
-          .prepare(
-            `INSERT INTO attempted_writes (session_id, ts, target, old_value, new_value)
-             VALUES (?, ?, ?, ?, ?)`,
-          )
-          .bind(w.session_id, w.ts, w.target, w.old_value, w.new_value),
-      );
-    }
-
-    if (payload.setpoints) {
-      stmts.push(
-        env.DB
-          .prepare(
-            `INSERT INTO session_state (session_id, setpoints)
-             VALUES (?, ?)
-             ON CONFLICT(session_id) DO UPDATE SET setpoints = excluded.setpoints`,
-          )
-          .bind(payload.session.id, JSON.stringify(payload.setpoints)),
-      );
-    }
-
-    const r2Key = forensicsKey(payload.session.id, payload.event.ts);
-    await Promise.all([
-      env.DB.batch(stmts),
-      env.R2.put(r2Key, JSON.stringify(payload.forensics), {
-        httpMetadata: { contentType: 'application/json; charset=utf-8' },
-      }),
-    ]);
-  };
-
   ctx.waitUntil(
-    work().catch((err) => {
+    persistInteractionWork(env, payload).catch((err) => {
       console.error('persistInteraction failed:', err);
     }),
   );
@@ -319,9 +802,32 @@ export async function recordTarpitOutcomeWork(
     fragmentsUsed: string[];
     cancelled: boolean;
   },
+  nowMs = Date.now(),
 ): Promise<void> {
-  const ts = Date.now();
+  const ts = nowMs;
   const roundedSec = Math.round(opts.elapsedSeconds * 10) / 10;
+  const r2Key = forensicsKey(opts.session.id, ts);
+  const forensics = {
+    type: 'tarpit_completion',
+    session_id: opts.session.id,
+    persona: opts.session.persona,
+    ts,
+    path: opts.path,
+    elapsed_seconds: roundedSec,
+    chunks_sent: opts.chunksSent,
+    fragments_used: opts.fragmentsUsed,
+    cancelled: opts.cancelled,
+  };
+
+  const quota = await getQuotaStatus(env, ts);
+  if (quota.mode === 'r2_only') {
+    // Hard stop (>= 90,000): R2-only, zero D1 writes
+    await env.R2.put(r2Key, JSON.stringify(forensics), {
+      httpMetadata: { contentType: 'application/json; charset=utf-8' },
+    });
+    return;
+  }
+
   const detail = JSON.stringify({
     note: `Tarpit drip-feed ${opts.chunksSent} chunks over ${roundedSec}s${opts.cancelled ? ' (cancelled)' : ''}`,
     elapsedSec: roundedSec,
@@ -353,17 +859,8 @@ export async function recordTarpitOutcomeWork(
       .bind(opts.session.id, ts, opts.path, detail),
   ];
 
-  const r2Key = forensicsKey(opts.session.id, ts);
-  const forensics = {
-    type: 'tarpit_completion',
-    session_id: opts.session.id,
-    ts,
-    path: opts.path,
-    elapsed_seconds: roundedSec,
-    chunks_sent: opts.chunksSent,
-    fragments_used: opts.fragmentsUsed,
-    cancelled: opts.cancelled,
-  };
+  const rowDelta = stmts.length + 1;
+  stmts.push(buildQuotaIncrementStmt(env.DB, quota.day_utc, rowDelta));
 
   await Promise.all([
     env.DB.batch(stmts),
@@ -371,6 +868,7 @@ export async function recordTarpitOutcomeWork(
       httpMetadata: { contentType: 'application/json; charset=utf-8' },
     }),
   ]);
+  bumpCachedQuota(quota.day_utc, rowDelta, ts);
 }
 
 export function recordTarpitOutcome(
@@ -400,8 +898,8 @@ export async function findSessionByCanary(
   const row = await env.DB
     .prepare('SELECT * FROM sessions WHERE canary = ? LIMIT 1')
     .bind(canary)
-    .first<SessionRecord>();
-  return row ?? null;
+    .first<Record<string, unknown>>();
+  return row ? normalizeSessionRow(row) : null;
 }
 
 export async function loadSessionContext(
@@ -412,10 +910,11 @@ export async function loadSessionContext(
   let session: SessionRecord | null = null;
 
   if (sid) {
-    session = await env.DB
+    const row = await env.DB
       .prepare('SELECT * FROM sessions WHERE id = ? LIMIT 1')
       .bind(sid)
-      .first<SessionRecord>();
+      .first<Record<string, unknown>>();
+    if (row) session = normalizeSessionRow(row);
   }
   if (!session && canary) {
     session = await findSessionByCanary(env, canary);
@@ -429,6 +928,7 @@ export async function loadSessionContext(
       checkin: null,
       writes: [],
       setpoints: defaultSetpoints(),
+      physicsState: null,
       scoringInput: emptyInput,
       scoringResult: scoreSession(emptyInput),
     };
@@ -460,9 +960,16 @@ export async function loadSessionContext(
   const writes = writesRes.results ?? [];
 
   let setpoints = defaultSetpoints();
+  let physicsState: SessionPhysicsState | null = null;
   if (stateRow?.setpoints) {
     try {
-      setpoints = { ...setpoints, ...JSON.parse(stateRow.setpoints) };
+      const parsed = JSON.parse(stateRow.setpoints);
+      if (isSessionPhysicsState(parsed)) {
+        physicsState = parsed;
+        setpoints = physicsStateToLegacySetpoints(parsed);
+      } else if (parsed && typeof parsed === 'object') {
+        setpoints = { ...setpoints, ...parsed };
+      }
     } catch {
       // keep defaults
     }
@@ -477,9 +984,19 @@ export async function loadSessionContext(
     checkin,
     writes,
     setpoints,
+    physicsState,
     scoringInput,
     scoringResult,
   };
+}
+
+function mergeTechniques(a: string[], b: string[] | undefined): string[] {
+  if (!b || b.length === 0) return a;
+  const set = new Set(a);
+  for (const t of b) {
+    if (t) set.add(t);
+  }
+  return Array.from(set);
 }
 
 function buildDashboardView(
@@ -488,6 +1005,7 @@ function buildDashboardView(
   checkin: CheckinRecord | null,
   writes: AttemptedWriteRecord[],
   setpoints: SetpointState,
+  physicsState: SessionPhysicsState | null = null,
 ): DashboardSessionView {
   const scoringInput = buildScoringInputFromRows(session, events, checkin, writes);
   const scoringResult = scoreSession(scoringInput);
@@ -496,6 +1014,10 @@ function buildDashboardView(
 
   return {
     ...session,
+    mitre_techniques: mergeTechniques(
+      session.mitre_techniques ?? [],
+      scoringResult.mitre_techniques,
+    ),
     score:
       scoringResult.tier === 'human'
         ? scoringResult.score
@@ -506,6 +1028,7 @@ function buildDashboardView(
     attempted_writes: writes,
     recent_events: recentEvents,
     setpoints,
+    ...(physicsState ? { physics_state: physicsState } : {}),
   };
 }
 
@@ -517,14 +1040,23 @@ export async function listDashboardSessions(env: Env): Promise<{
     tarpit_pages: number;
     seconds_wasted: number;
   };
+  quota: QuotaStatus;
+  probe_rollups: ProbeRollupSummary;
 }> {
-  const [sessionsRes, eventsRes, checkinsRes, writesRes, stateRes] = await Promise.all([
-    env.DB.prepare('SELECT * FROM sessions ORDER BY last_seen DESC LIMIT 100').all<SessionRecord>(),
-    env.DB.prepare('SELECT * FROM events ORDER BY ts DESC, id DESC LIMIT 2000').all<EventRecord>(),
-    env.DB.prepare('SELECT * FROM checkins').all<CheckinRecord>(),
-    env.DB.prepare('SELECT * FROM attempted_writes ORDER BY ts ASC, id ASC').all<AttemptedWriteRecord>(),
-    env.DB.prepare('SELECT * FROM session_state').all<{ session_id: string; setpoints: string }>(),
-  ]);
+  const [sessionsRes, eventsRes, checkinsRes, writesRes, stateRes, quota, probeRollups] =
+    await Promise.all([
+      env.DB.prepare('SELECT * FROM sessions ORDER BY last_seen DESC LIMIT 100').all<
+        Record<string, unknown>
+      >(),
+      env.DB.prepare('SELECT * FROM events ORDER BY ts DESC, id DESC LIMIT 2000').all<EventRecord>(),
+      env.DB.prepare('SELECT * FROM checkins').all<CheckinRecord>(),
+      env.DB
+        .prepare('SELECT * FROM attempted_writes ORDER BY ts ASC, id ASC')
+        .all<AttemptedWriteRecord>(),
+      env.DB.prepare('SELECT * FROM session_state').all<{ session_id: string; setpoints: string }>(),
+      getQuotaStatus(env),
+      listProbeRollups(env),
+    ]);
 
   const eventsBySid = new Map<string, EventRecord[]>();
   for (const ev of eventsRes.results ?? []) {
@@ -549,15 +1081,22 @@ export async function listDashboardSessions(env: Env): Promise<{
   }
 
   const stateBySid = new Map<string, SetpointState>();
+  const physicsBySid = new Map<string, SessionPhysicsState>();
   for (const st of stateRes.results ?? []) {
     try {
-      stateBySid.set(st.session_id, { ...defaultSetpoints(), ...JSON.parse(st.setpoints) });
+      const parsed = JSON.parse(st.setpoints);
+      if (isSessionPhysicsState(parsed)) {
+        physicsBySid.set(st.session_id, parsed);
+        stateBySid.set(st.session_id, physicsStateToLegacySetpoints(parsed));
+      } else if (parsed && typeof parsed === 'object') {
+        stateBySid.set(st.session_id, { ...defaultSetpoints(), ...parsed });
+      }
     } catch {
       // ignore invalid json
     }
   }
 
-  const rawSessions = sessionsRes.results ?? [];
+  const rawSessions = (sessionsRes.results ?? []).map(normalizeSessionRow);
   const views: DashboardSessionView[] = rawSessions.map((s) =>
     buildDashboardView(
       s,
@@ -565,6 +1104,7 @@ export async function listDashboardSessions(env: Env): Promise<{
       checkinBySid.get(s.id) ?? null,
       writesBySid.get(s.id) ?? [],
       stateBySid.get(s.id) ?? defaultSetpoints(),
+      physicsBySid.get(s.id) ?? null,
     ),
   );
 
@@ -593,6 +1133,8 @@ export async function listDashboardSessions(env: Env): Promise<{
       tarpit_pages: tarpitPages,
       seconds_wasted: Math.round(secondsWasted * 10) / 10,
     },
+    quota,
+    probe_rollups: probeRollups,
   };
 }
 
@@ -608,6 +1150,7 @@ export async function getDashboardSessionById(
     ctx.checkin,
     ctx.writes,
     ctx.setpoints,
+    ctx.physicsState,
   );
 }
 
@@ -658,19 +1201,70 @@ export async function streamEvidenceJsonl(
   });
 }
 
+function checkIsolateAiCap(bucket: string, limit: number): boolean {
+  if (!aiFallbackHourlyCounts.has(bucket) && aiFallbackHourlyCounts.size >= AI_FALLBACK_MAX_BUCKETS) {
+    const oldest = aiFallbackHourlyCounts.keys().next().value;
+    if (typeof oldest === 'string') {
+      aiFallbackHourlyCounts.delete(oldest);
+    }
+  }
+  const current = aiFallbackHourlyCounts.get(bucket) ?? 0;
+  if (current >= limit) {
+    return false;
+  }
+  aiFallbackHourlyCounts.set(bucket, current + 1);
+  return true;
+}
+
+function isEnvBinding(val: D1Database | Env): val is Env {
+  return Boolean(val && typeof val === 'object' && 'DB' in val);
+}
+
+export async function checkAndIncrementAiCap(
+  env: Env,
+  limit?: number,
+): Promise<boolean>;
 export async function checkAndIncrementAiCap(
   db: D1Database,
+  limit?: number,
+  env?: Env,
+  nowMs?: number,
+): Promise<{ allowed: boolean; bucket: string }>;
+export async function checkAndIncrementAiCap(
+  dbOrEnv: D1Database | Env,
   limit = 60,
-): Promise<{ allowed: boolean; bucket: string }> {
-  const bucket = new Date().toISOString().slice(0, 13); // UTC hour: YYYY-MM-DDTHH
+  envArg?: Env,
+  nowMs = Date.now(),
+): Promise<boolean | { allowed: boolean; bucket: string }> {
+  const envMode = isEnvBinding(dbOrEnv);
+  const env = envMode ? dbOrEnv : envArg;
+  const db = envMode ? dbOrEnv.DB : dbOrEnv;
+  const bucket = new Date(nowMs).toISOString().slice(0, 13); // UTC hour: YYYY-MM-DDTHH
+  const day = utcDay(nowMs);
+
+  let mode: QuotaStatus['mode'] =
+    cachedQuota && cachedQuota.day_utc === day ? computeQuotaMode(cachedQuota.rows_written) : 'normal';
+  if (env) {
+    const q = await getQuotaStatus(env, nowMs);
+    mode = q.mode;
+  }
+
+  if (mode === 'r2_only') {
+    const allowed = checkIsolateAiCap(bucket, limit);
+    return envMode ? allowed : { allowed, bucket };
+  }
+
   const results = await db.batch([
     db.prepare('INSERT OR IGNORE INTO ai_rate_limits (bucket, count) VALUES (?, 0)').bind(bucket),
     db
       .prepare('UPDATE ai_rate_limits SET count = count + 1 WHERE bucket = ? AND count < ?')
       .bind(bucket, limit),
+    buildQuotaIncrementStmt(db, day, 3),
   ]);
+  bumpCachedQuota(day, 3, nowMs);
   const changes = results[1]?.meta?.changes ?? 0;
-  return { allowed: changes > 0, bucket };
+  const allowed = changes > 0;
+  return envMode ? allowed : { allowed, bucket };
 }
 
 export async function getSeededReplaySession(
@@ -701,6 +1295,11 @@ export async function getSeededReplaySession(
     linked_to: null,
     trapped_pages: 2,
     seconds_wasted: 27.4,
+    persona: 'northgate-cold',
+    mitre_techniques: ['T0883', 'AML.T0051.001', 'T0859', 'T0836', 'T0831'],
+    tls_hello_len: 512,
+    tls_ext_sha1: '992e104d',
+    network_prefix: '54.239.0.0/24',
   };
 
   const events: EventRecord[] = [
@@ -798,35 +1397,42 @@ export async function getSeededReplaySession(
   const setpoints: SetpointState = {
     ...defaultSetpoints(now - 21000),
     room3_c: 10.0,
+    updated_at: now - 21000,
   };
 
   if (persist) {
-    const stmts: D1PreparedStatement[] = [
-      buildSessionUpsertStmt(env.DB, session),
-      env.DB.prepare('DELETE FROM events WHERE session_id = ?').bind(sid),
-      env.DB.prepare('DELETE FROM attempted_writes WHERE session_id = ?').bind(sid),
-      ...events.map((ev) =>
+    const quota = await getQuotaStatus(env, now);
+    if (quota.mode !== 'r2_only') {
+      const stmts: D1PreparedStatement[] = [
+        buildSessionUpsertStmt(env.DB, session),
+        env.DB.prepare('DELETE FROM events WHERE session_id = ?').bind(sid),
+        env.DB.prepare('DELETE FROM attempted_writes WHERE session_id = ?').bind(sid),
+        ...events.map((ev) =>
+          env.DB
+            .prepare(
+              'INSERT INTO events (session_id, ts, method, path, status, kind, detail) VALUES (?, ?, ?, ?, ?, ?, ?)',
+            )
+            .bind(ev.session_id, ev.ts, ev.method, ev.path, ev.status, ev.kind, ev.detail),
+        ),
+        ...writes.map((w) =>
+          env.DB
+            .prepare(
+              'INSERT INTO attempted_writes (session_id, ts, target, old_value, new_value) VALUES (?, ?, ?, ?, ?)',
+            )
+            .bind(w.session_id, w.ts, w.target, w.old_value, w.new_value),
+        ),
         env.DB
           .prepare(
-            'INSERT INTO events (session_id, ts, method, path, status, kind, detail) VALUES (?, ?, ?, ?, ?, ?, ?)',
+            `INSERT INTO session_state (session_id, setpoints) VALUES (?, ?)
+             ON CONFLICT(session_id) DO UPDATE SET setpoints = excluded.setpoints`,
           )
-          .bind(ev.session_id, ev.ts, ev.method, ev.path, ev.status, ev.kind, ev.detail),
-      ),
-      ...writes.map((w) =>
-        env.DB
-          .prepare(
-            'INSERT INTO attempted_writes (session_id, ts, target, old_value, new_value) VALUES (?, ?, ?, ?, ?)',
-          )
-          .bind(w.session_id, w.ts, w.target, w.old_value, w.new_value),
-      ),
-      env.DB
-        .prepare(
-          `INSERT INTO session_state (session_id, setpoints) VALUES (?, ?)
-           ON CONFLICT(session_id) DO UPDATE SET setpoints = excluded.setpoints`,
-        )
-        .bind(sid, JSON.stringify(setpoints)),
-    ];
-    await env.DB.batch(stmts);
+          .bind(sid, JSON.stringify(setpoints)),
+      ];
+      const rowDelta = stmts.length + 1;
+      stmts.push(buildQuotaIncrementStmt(env.DB, quota.day_utc, rowDelta));
+      await env.DB.batch(stmts);
+      bumpCachedQuota(quota.day_utc, rowDelta, now);
+    }
   }
 
   const view = buildDashboardView(session, events, null, writes, setpoints);
@@ -836,12 +1442,15 @@ export async function getSeededReplaySession(
   };
 }
 
-export async function resetDatabase(db: D1Database): Promise<void> {
+export async function resetDatabase(dbOrEnv: D1Database | Env): Promise<void> {
+  const db = isEnvBinding(dbOrEnv) ? dbOrEnv.DB : dbOrEnv;
+  // Never delete from quota_state so the D1 free-tier circuit breaker persists
   await db.batch([
     db.prepare('DELETE FROM events'),
     db.prepare('DELETE FROM checkins'),
     db.prepare('DELETE FROM attempted_writes'),
     db.prepare('DELETE FROM session_state'),
     db.prepare('DELETE FROM sessions'),
+    db.prepare('DELETE FROM probe_rollups'),
   ]);
 }

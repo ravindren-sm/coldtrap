@@ -53,10 +53,19 @@ function main(): void {
   const updatedManifest: DecoyManifestItem[] = [];
 
   for (const item of manifest) {
+    if (!item.r2_key || !item.r2_key.startsWith('decoys/')) {
+      throw new Error(`Invalid r2_key outside decoys/ prefix: ${item.r2_key}`);
+    }
     const filePath = resolve(ROOT, item.r2_key);
+    if (!filePath.startsWith(`${DECOYS_DIR}/`)) {
+      throw new Error(`Path traversal detected for r2_key: ${item.r2_key}`);
+    }
     const rawHtml = readFileSync(filePath, 'utf8');
     const cleanHtml = sanitizeFragment(rawHtml);
     if (cleanHtml !== rawHtml) {
+      if (dryRun) {
+        throw new Error(`${item.r2_key} requires sanitization; re-run without --dry-run or sanitize first.`);
+      }
       writeFileSync(filePath, cleanHtml, 'utf8');
       manifestUpdated = true;
     }
@@ -68,6 +77,9 @@ function main(): void {
 
     const sha256 = createHash('sha256').update(buf).digest('hex');
     if (sha256 !== item.sha256 || buf.length !== item.bytes) {
+      if (dryRun) {
+        throw new Error(`${item.id} manifest metadata mismatch (sha256/bytes drift).`);
+      }
       manifestUpdated = true;
     }
 
@@ -96,7 +108,7 @@ function main(): void {
     }
   }
 
-  if (manifestUpdated) {
+  if (manifestUpdated && !dryRun) {
     writeFileSync(MANIFEST_PATH, JSON.stringify(updatedManifest, null, 2) + '\n', 'utf8');
   }
 

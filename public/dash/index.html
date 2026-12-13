@@ -1003,7 +1003,7 @@
         <div class="stat-label">Total Sessions</div>
         <div class="stat-value" id="stat-total">0</div>
       </div>
-      <div class="stat-card">
+      <div class="stat-card" id="card-flagged" style="cursor:pointer" title="Click to filter & jump to flagged agent sessions">
         <div class="stat-label">Flagged Agents</div>
         <div class="stat-value warn" id="stat-flagged">0</div>
       </div>
@@ -1853,6 +1853,16 @@
         }
         render();
       });
+
+      var cardFlagged = document.getElementById("card-flagged");
+      if (cardFlagged) {
+        cardFlagged.addEventListener("click", function () {
+          var pill = els.filterPills ? els.filterPills.querySelector('.filter-pill[data-filter="llm_agent"]') : null;
+          if (pill) pill.click();
+          var target = document.getElementById("sessions-body") || document.querySelector(".table-wrap");
+          if (target) target.scrollIntoView({ behavior: "smooth", block: "start" });
+        });
+      }
 
       els.personaFilterPills.addEventListener("click", function (ev) {
         var target = ev.target;

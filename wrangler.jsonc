@@ -2,6 +2,7 @@
   "name": "coldtrap",
   "main": "src/index.ts",
   "compatibility_date": "2026-12-01",
+  "workers_dev": true,
   "assets": {
     "directory": "./public",
     "binding": "ASSETS",
@@ -64,6 +65,12 @@
     }
   ],
   "observability": { "enabled": true },
+  "routes": [
+    { "pattern": "wtp-01.farmington-scada.org", "custom_domain": true },
+    { "pattern": "bms-01.farmington-scada.org", "custom_domain": true },
+    { "pattern": "pv-01.farmington-scada.org", "custom_domain": true },
+    { "pattern": "hmi-01.farmington-scada.org", "custom_domain": true }
+  ],
   "vars": {
     "OPS_PATH": "ops-7f3k2q",
     "DEFAULT_PERSONA": "northgate-cold",

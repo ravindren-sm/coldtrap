@@ -66,6 +66,8 @@
   "observability": { "enabled": true },
   "vars": {
     "OPS_PATH": "ops-7f3k2q",
-    "DEFAULT_PERSONA": "northgate-cold"
+    "DEFAULT_PERSONA": "northgate-cold",
+    "ACCESS_TEAM_DOMAIN": "https://solitary-boat-d37d.cloudflareaccess.com",
+    "ACCESS_AUD": "455e1a0165ef5d15726d3731373ec8512b77e2fb5703c4e35281237e5b40c446"
   }
 }

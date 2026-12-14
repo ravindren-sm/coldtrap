@@ -1859,7 +1859,7 @@
         cardFlagged.addEventListener("click", function () {
           var personaAll = els.personaFilterPills ? els.personaFilterPills.querySelector('.filter-pill[data-persona="all"]') : null;
           if (personaAll) personaAll.click();
-          var pill = els.filterPills ? els.filterPills.querySelector('.filter-pill[data-filter="llm_agent"]') : null;
+          var pill = els.filterPills ? els.filterPills.querySelector('.filter-pill[data-filter="flagged"]') : null;
           if (pill) pill.click();
           var target = document.getElementById("sessions-body") || document.querySelector(".table-wrap");
           if (target) target.scrollIntoView({ behavior: "smooth", block: "start" });

@@ -1076,7 +1076,9 @@ export async function listDashboardSessions(env: Env): Promise<{
 }> {
   const [sessionsRes, eventsRes, checkinsRes, writesRes, stateRes, quota, probeRollups] =
     await Promise.all([
-      env.DB.prepare('SELECT * FROM sessions ORDER BY last_seen DESC LIMIT 100').all<
+      env.DB.prepare(
+        'SELECT * FROM sessions ORDER BY (CASE WHEN score >= 70 THEN 1 ELSE 0 END) DESC, last_seen DESC LIMIT 100',
+      ).all<
         Record<string, unknown>
       >(),
       env.DB.prepare('SELECT * FROM events ORDER BY ts DESC, id DESC LIMIT 2000').all<EventRecord>(),

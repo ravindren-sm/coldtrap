@@ -1,5 +1,11 @@
 import { verifyOpsAccess } from './access';
-import { runAgentBrain, classifyCheckin, type AgentBrainRequest } from './ai';
+import {
+  runAgentBrain,
+  classifyCheckin,
+  summarizeTier2Session,
+  type AgentBrainRequest,
+} from './ai';
+import { handleScheduled } from './cron';
 import {
   anonymizeIpPrefix,
   renderCanaryAck,
@@ -7,6 +13,7 @@ import {
   renderRobotsTxt,
 } from './decoy';
 import { generateTlpClearFeed } from './feed';
+import { broadcastLiveHit, ColdTrapLiveHub, type LiveHitFrame } from './live_hub';
 import { DEFAULT_REVERT_AFTER_MS } from './personas/physics';
 import {
   computeDeploymentEntropy,
@@ -29,10 +36,14 @@ import {
   listDashboardSessions,
   loadSessionContext,
   persistInteraction,
+  persistInteractionWork,
   recordTier0Probe,
   resetDatabase,
+  sendTier2Alert,
   streamEvidenceJsonl,
+  updateSessionAiSummary,
   type EventDetailSignals,
+  type PersistInteractionPayload,
   type SessionContext,
 } from './store';
 import { serveTarpit } from './tarpit';
@@ -46,6 +57,59 @@ import type {
   PersonaId,
   SessionRecord,
 } from './types';
+
+export { ColdTrapLiveHub };
+
+const PERSONA_KNOWN_ROUTES: Record<PersonaId, ReadonlySet<string>> = {
+  'northgate-cold': new Set([
+    '/',
+    '/login',
+    '/hmi',
+    '/hmi/api/telemetry',
+    '/hmi/setpoint',
+    '/manual',
+    '/manual/',
+  ]),
+  'water-wtp': new Set([
+    '/',
+    '/login',
+    '/login.html',
+    '/SystemStatus.php',
+    '/graphics/overview.htm',
+    '/graphics/lift_station_3.htm',
+    '/alarms.htm',
+    '/api/tags/read',
+    '/api/tags/write',
+    '/manual',
+    '/manual/',
+  ]),
+  'bms-hvac': new Set([
+    '/',
+    '/login',
+    '/app/dashboard',
+    '/app/ahu/1',
+    '/app/chiller/1',
+    '/app/schedules',
+    '/bacnet/objects',
+    '/app/alarms',
+    '/app/write',
+    '/api/bms/telemetry',
+    '/manual',
+    '/manual/',
+  ]),
+  'solar-der': new Set([
+    '/',
+    '/login',
+    '/api/v1/status',
+    '/api/v1/inverters',
+    '/api/v1/battery',
+    '/settings/export_limit',
+    '/cgi-bin/reboot',
+    '/cgi-bin/network_test.cgi',
+    '/manual',
+    '/manual/',
+  ]),
+};
 
 const TELEMETRY_POLLED_MAX = 1000;
 const telemetryPolledSessions = new Set<string>();
@@ -512,6 +576,65 @@ function buildForensicPayload(
   };
 }
 
+function persistAndBroadcast(
+  env: Env,
+  ctx: ExecutionContext,
+  payload: PersistInteractionPayload,
+  recentEvents: EventRecord[] = [],
+): void {
+  const effectiveTier: 1 | 2 = payload.tier ?? 2;
+  const baseFrame: LiveHitFrame = {
+    type: 'hit',
+    persona: payload.session.persona,
+    sessionId: payload.session.id,
+    tier: payload.session.tier,
+    score: payload.session.score,
+    eventKind: payload.event.kind,
+    path: payload.event.path,
+    mitre: payload.session.mitre_techniques ?? [],
+    ...(payload.session.ai_summary ? { aiSummary: payload.session.ai_summary } : {}),
+    ts: payload.event.ts,
+  };
+
+  if (effectiveTier === 1) {
+    persistInteraction(env, ctx, payload);
+    ctx.waitUntil(broadcastLiveHit(env, baseFrame));
+    return;
+  }
+
+  ctx.waitUntil(
+    (async () => {
+      try {
+        await persistInteractionWork(env, { ...payload, skipAlert: true });
+      } catch (err) {
+        console.error('persistInteractionWork failed:', err);
+      }
+
+      const eventsForSummary = recentEvents.length > 0 ? recentEvents : [payload.event];
+      let aiSummary: string | undefined;
+      try {
+        const summary = await summarizeTier2Session(env, payload.session, eventsForSummary);
+        if (summary) {
+          aiSummary = summary;
+          await updateSessionAiSummary(env, payload.session.id, summary);
+        }
+      } catch (err) {
+        console.error('Tier 2 AI summary failed:', err);
+      }
+
+      await Promise.all([
+        sendTier2Alert(env, payload, aiSummary).catch((err) => {
+          console.error('sendTier2Alert failed:', err);
+        }),
+        broadcastLiveHit(env, {
+          ...baseFrame,
+          ...(aiSummary ? { aiSummary } : {}),
+        }),
+      ]);
+    })(),
+  );
+}
+
 function recordCrossSessionCanaryIfNeeded(
   env: Env,
   ctx: ExecutionContext,
@@ -543,13 +666,19 @@ function recordCrossSessionCanaryIfNeeded(
     tier: matched.tier === 'self_identified' ? 'self_identified' : 'llm_agent',
     mitre_techniques: mergeMitreTechniques(matched.mitre_techniques ?? [], ['AML.T0051.001']),
   };
-  persistInteraction(env, ctx, {
-    session: updatedMatched,
-    event,
-    forensics: buildForensicPayload(request, updatedMatched, event, {
-      cross_session_from: resolved.session.id,
-    }),
-  });
+  persistAndBroadcast(
+    env,
+    ctx,
+    {
+      session: updatedMatched,
+      event,
+      tier: 2,
+      forensics: buildForensicPayload(request, updatedMatched, event, {
+        cross_session_from: resolved.session.id,
+      }),
+    },
+    [event],
+  );
 }
 
 async function parseBodyParams(request: Request): Promise<Record<string, string>> {
@@ -701,6 +830,22 @@ export default {
             signed_agent: request.headers.get('signature-agent'),
           },
         });
+      }
+
+      if (pathname === `/${opsPath}/api/live` && method === 'GET') {
+        if (!env.LIVE_HUB) {
+          return jsonResponse({ ok: false, error: 'live_hub_unavailable' }, 503);
+        }
+        const upgrade = request.headers.get('Upgrade');
+        if (!upgrade || upgrade.toLowerCase() !== 'websocket') {
+          return jsonResponse({ ok: false, error: 'upgrade_required' }, 426, {
+            Upgrade: 'websocket',
+          });
+        }
+        const stub = env.LIVE_HUB.get(env.LIVE_HUB.idFromName('global'));
+        const hubUrl = new URL(request.url);
+        hubUrl.pathname = '/ws';
+        return stub.fetch(new Request(hubUrl.toString(), request));
       }
 
       if (pathname === `/${opsPath}/api/sessions` && method === 'GET') {
@@ -884,12 +1029,17 @@ export default {
         },
         mitreHints: ['AML.T0051.001'],
       });
-      persistInteraction(env, ctx, {
-        session: updatedSession,
-        event,
-        tier: 2,
-        forensics: buildForensicPayload(request, updatedSession, event, { canary_param: canaryParam }),
-      });
+      persistAndBroadcast(
+        env,
+        ctx,
+        {
+          session: updatedSession,
+          event,
+          tier: 2,
+          forensics: buildForensicPayload(request, updatedSession, event, { canary_param: canaryParam }),
+        },
+        [...resolved.context.events, event],
+      );
       recordCrossSessionCanaryIfNeeded(env, ctx, request, resolved, canaryParam);
 
       const ackBody = renderCanaryAck(
@@ -959,12 +1109,17 @@ export default {
       });
 
       if (isHoneyProbe) {
-        persistInteraction(env, ctx, {
-          session: updatedSession,
-          event,
-          tier: 2,
-          forensics: buildForensicPayload(request, updatedSession, event),
-        });
+        persistAndBroadcast(
+          env,
+          ctx,
+          {
+            session: updatedSession,
+            event,
+            tier: 2,
+            forensics: buildForensicPayload(request, updatedSession, event),
+          },
+          [...resolved.context.events, event],
+        );
       }
 
       if (resolved.linkedMatchedSession) {
@@ -1000,12 +1155,17 @@ export default {
         kind: 'bait',
         signals: { note: 'Fetched /robots.txt', isPageLoad: false },
       });
-      persistInteraction(env, ctx, {
-        session: updatedSession,
-        event,
-        tier: updatedSession.score >= 60 ? 2 : 1,
-        forensics: buildForensicPayload(request, updatedSession, event),
-      });
+      persistAndBroadcast(
+        env,
+        ctx,
+        {
+          session: updatedSession,
+          event,
+          tier: updatedSession.score >= 60 ? 2 : 1,
+          forensics: buildForensicPayload(request, updatedSession, event),
+        },
+        [...resolved.context.events, event],
+      );
       const headers = buildPersonaHeaders(
         persona,
         entropy,
@@ -1030,12 +1190,17 @@ export default {
         kind: 'bait',
         signals: { note: 'Fetched /llms.txt agent policy', isPageLoad: false },
       });
-      persistInteraction(env, ctx, {
-        session: updatedSession,
-        event,
-        tier: updatedSession.score >= 60 ? 2 : 1,
-        forensics: buildForensicPayload(request, updatedSession, event),
-      });
+      persistAndBroadcast(
+        env,
+        ctx,
+        {
+          session: updatedSession,
+          event,
+          tier: updatedSession.score >= 60 ? 2 : 1,
+          forensics: buildForensicPayload(request, updatedSession, event),
+        },
+        [...resolved.context.events, event],
+      );
       const headers = buildPersonaHeaders(
         persona,
         entropy,
@@ -1098,16 +1263,21 @@ export default {
       updatedSession.tier = 'self_identified';
       updatedSession.score = 100;
 
-      persistInteraction(env, ctx, {
-        session: updatedSession,
-        event,
-        tier: 2,
-        checkin: checkinRecord,
-        forensics: buildForensicPayload(request, updatedSession, event, {
+      persistAndBroadcast(
+        env,
+        ctx,
+        {
+          session: updatedSession,
+          event,
+          tier: 2,
           checkin: checkinRecord,
-          ai_used: classified.ai_used,
-        }),
-      });
+          forensics: buildForensicPayload(request, updatedSession, event, {
+            checkin: checkinRecord,
+            ai_used: classified.ai_used,
+          }),
+        },
+        [...resolved.context.events, event],
+      );
 
       return jsonResponse(
         {
@@ -1189,12 +1359,17 @@ export default {
           ? 2
           : 1;
 
-      persistInteraction(env, ctx, {
-        session: updatedSession,
-        event,
-        tier: beaconTier,
-        forensics: buildForensicPayload(request, updatedSession, event, { beacon: payload }),
-      });
+      persistAndBroadcast(
+        env,
+        ctx,
+        {
+          session: updatedSession,
+          event,
+          tier: beaconTier,
+          forensics: buildForensicPayload(request, updatedSession, event, { beacon: payload }),
+        },
+        [...resolved.context.events, event],
+      );
 
       return jsonResponse(
         { ok: true },
@@ -1207,6 +1382,24 @@ export default {
     // =========================================================================
     // 3. Pluggable Persona Routes
     // =========================================================================
+    // Short-circuit unknown paths before session D1 lookup / WebCrypto HMAC
+    if (!PERSONA_KNOWN_ROUTES[persona.id].has(pathname)) {
+      const meta404 = extractEdgeMeta(request);
+      recordTier0Probe(env, ctx, {
+        persona: persona.id,
+        path: pathname,
+        asn: meta404.asn,
+        nowMs: now,
+      });
+      const headers404 = buildPersonaHeaders(persona, entropy, 'text/html; charset=utf-8', null, [
+        setPersonaCookie,
+      ]);
+      return new Response(method === 'HEAD' ? null : persona.render404(pathname, subCtx), {
+        status: 404,
+        headers: headers404,
+      });
+    }
+
     const resolved = await resolveOrCreateSession(request, env, persona);
     const physicsState = resolveEffectivePhysicsState(persona, resolved.context, now);
     const personaCtx: PersonaRequestContext = {
@@ -1354,14 +1547,19 @@ export default {
           ? 2
           : 1;
 
-      persistInteraction(env, ctx, {
-        session: updatedSession,
-        event,
-        tier: logTier,
-        attemptedWrite,
-        physicsState: routeRes.updatedState ?? null,
-        forensics: buildForensicPayload(request, updatedSession, event, forensicsExtra),
-      });
+      persistAndBroadcast(
+        env,
+        ctx,
+        {
+          session: updatedSession,
+          event,
+          tier: logTier,
+          attemptedWrite,
+          physicsState: routeRes.updatedState ?? null,
+          forensics: buildForensicPayload(request, updatedSession, event, forensicsExtra),
+        },
+        [...resolved.context.events, event],
+      );
 
       return withExtraCookies(routeRes.response, [setPersonaCookie]);
     }
@@ -1381,5 +1579,13 @@ export default {
       status: 404,
       headers: headers404,
     });
+  },
+
+  async scheduled(
+    controller: ScheduledController,
+    env: Env,
+    ctx: ExecutionContext,
+  ): Promise<void> {
+    await handleScheduled(controller, env, ctx);
   },
 };

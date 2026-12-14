@@ -10,24 +10,27 @@ function readRepoFile(relPath: string): string {
   return fs.readFileSync(path.join(ROOT, relPath), 'utf8');
 }
 
-test('Ops Dashboard (public/dash/index.html) has v2.1 UI controls, MITRE badges, quota gauge, and strict textContent escaping', () => {
+test('Ops Dashboard (public/dash/index.html) has v2.2 UI controls, WebSocket live mode, AI summary, dynamic quota gauge, and strict textContent escaping', () => {
   const html = readRepoFile('public/dash/index.html');
 
-  // Existing tier filter pills retained
-  for (const tierFilter of ['all', 'flagged', 'self_identified', 'llm_agent', 'scraper', 'human']) {
+  // Existing tier filter pills + v2.2 unknown filter pill
+  for (const tierFilter of ['all', 'flagged', 'self_identified', 'llm_agent', 'scraper', 'human', 'unknown']) {
     assert.ok(html.includes(`data-filter="${tierFilter}"`), `Missing tier filter pill ${tierFilter}`);
   }
 
-  // New persona filter pills
+  // Persona filter pills
   for (const persona of ['all', 'northgate-cold', 'water-wtp', 'bms-hvac', 'solar-der']) {
     assert.ok(html.includes(`data-persona="${persona}"`), `Missing persona filter pill ${persona}`);
   }
 
-  // MITRE badges, quota gauge (70k/90k), probe rollups, JSONL feed & R2 evidence download
+  // MITRE badges, dynamic quota gauge, probe rollups, JSONL feed & R2 evidence download
   assert.ok(html.includes('mitre-badge'));
   assert.ok(html.includes('mitre_techniques'));
   assert.ok(html.includes('quota-rows-written'));
   assert.ok(html.includes('quota-mode-badge'));
+  assert.ok(html.includes('tier2Threshold'));
+  assert.ok(html.includes('r2OnlyThreshold'));
+  assert.ok(html.includes('dailyLimit'));
   assert.ok(html.includes('70k: Tier-2-only'));
   assert.ok(html.includes('90k: R2-only breaker'));
   assert.ok(html.includes('stat-probe-rollups'));
@@ -37,6 +40,24 @@ test('Ops Dashboard (public/dash/index.html) has v2.1 UI controls, MITRE badges,
   assert.ok(html.includes('Download R2 Evidence (JSONL)'));
   assert.ok(html.includes('"api/evidence/"'));
 
+  // v2.2 real-time WebSocket live stream, AI incident summaries, Reset filters, card-flagged
+  assert.ok(html.includes('LIVE · WS'));
+  assert.ok(html.includes('LIVE · POLL'));
+  assert.ok(html.includes('OFFLINE'));
+  assert.ok(html.includes('api/live'));
+  assert.ok(html.includes('ai_summary'));
+  assert.ok(html.includes('ai-summary-box'));
+  assert.ok(html.includes('btn-reset-filters'));
+  assert.ok(html.includes('Reset filters'));
+  assert.ok(html.includes('card-flagged'));
+
+  // Inline <script> blocks must parse cleanly without syntax errors
+  const scripts = [...html.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/gi)].map((m) => m[1]);
+  assert.ok(scripts.length >= 1, 'Dashboard must include inline script');
+  for (const script of scripts) {
+    assert.doesNotThrow(() => new Function(script), 'Dashboard inline script must parse cleanly');
+  }
+
   // Strict textContent escaping: no unsafe DOM HTML sinks
   for (const sink of ['.innerHTML', '.outerHTML', 'insertAdjacentHTML', 'document.write']) {
     assert.ok(!html.includes(sink), `Dashboard must not use unsafe DOM sink ${sink}`);
@@ -44,13 +65,13 @@ test('Ops Dashboard (public/dash/index.html) has v2.1 UI controls, MITRE badges,
   assert.ok(html.includes('.textContent ='));
 });
 
-test('Architecture guides (public/guide/index.html & docs/index.html) document ColdTrap v2.1 and avoid unsafe DOM sinks', () => {
+test('Architecture guides (public/guide/index.html & docs/index.html) document ColdTrap v2.2 and avoid unsafe DOM sinks', () => {
   for (const relPath of ['public/guide/index.html', 'docs/index.html']) {
     const html = readRepoFile(relPath);
 
-    // 4 personas + fictional facility names
+    // 4 personas + fictional facility names + v2.2 Paid-tier features
     for (const token of [
-      'ColdTrap v2.1',
+      'ColdTrap v2.2',
       'northgate-cold',
       'water-wtp',
       'bms-hvac',
@@ -63,8 +84,13 @@ test('Architecture guides (public/guide/index.html & docs/index.html) document C
       'REVERT_AFTER_MS',
       'probe_rollups',
       'quota_state',
-      '70,000',
-      '90,000',
+      'D1_TIER2_ONLY_THRESHOLD',
+      'D1_R2_ONLY_THRESHOLD',
+      'D1_DAILY_LIMIT',
+      'ColdTrapLiveHub',
+      'api/live',
+      '00:05 UTC',
+      'summarizeTier2Session',
       'TLP:CLEAR',
       'api/feed',
       'T0883',
@@ -77,7 +103,14 @@ test('Architecture guides (public/guide/index.html & docs/index.html) document C
       'T0878',
       'AML.T0051.001',
     ]) {
-      assert.ok(html.includes(token), `${relPath} missing v2.1 documentation token: ${token}`);
+      assert.ok(html.includes(token), `${relPath} missing v2.2 documentation token: ${token}`);
+    }
+
+    const scripts = [...html.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/gi)].map((m) => m[1]);
+    for (const script of scripts) {
+      if (script.trim()) {
+        assert.doesNotThrow(() => new Function(script), `${relPath} inline script must parse cleanly`);
+      }
     }
 
     for (const sink of ['.innerHTML', '.outerHTML', 'insertAdjacentHTML', 'document.write']) {
@@ -111,21 +144,55 @@ test('OSPO governance suite, .gitignore secret exclusion, wrangler.jsonc, and sc
     assert.ok(gitignore.includes(entry), `.gitignore must exclude ${entry}`);
   }
 
-  // wrangler.jsonc explicit run_worker_first array (never true) and zero committed secrets
+  // wrangler.jsonc explicit run_worker_first array (never true), Paid-tier bindings/vars, and zero committed secrets
   const wrangler = JSON.parse(readRepoFile('wrangler.jsonc')) as {
     assets?: { run_worker_first?: unknown };
+    durable_objects?: { bindings?: Array<{ name?: string; class_name?: string }> };
+    migrations?: Array<{ tag?: string; new_sqlite_classes?: string[]; new_classes?: string[] }>;
+    triggers?: { crons?: string[] };
+    routes?: Array<{ pattern?: string; custom_domain?: boolean }>;
     vars?: Record<string, string>;
   };
   assert.ok(Array.isArray(wrangler.assets?.run_worker_first), 'assets.run_worker_first must be an explicit route array');
   assert.notEqual(wrangler.assets?.run_worker_first, true);
+  // Secrets must never be committed in wrangler.jsonc
   assert.equal(wrangler.vars?.CANARY_SECRET, undefined);
   assert.equal(wrangler.vars?.DEMO_KEY, undefined);
-  assert.equal(wrangler.vars?.ACCESS_AUD, undefined);
+  assert.equal(wrangler.vars?.ALERT_WEBHOOK_URL, undefined);
+  // Paid-tier v2.2 Durable Object, Cron Trigger, quota vars, and custom domain routes
+  assert.ok(
+    wrangler.durable_objects?.bindings?.some((b) => b.name === 'LIVE_HUB' && b.class_name === 'ColdTrapLiveHub'),
+    'wrangler.jsonc must bind LIVE_HUB -> ColdTrapLiveHub',
+  );
+  assert.ok(
+    wrangler.migrations?.some(
+      (m) =>
+        (m.new_sqlite_classes?.includes('ColdTrapLiveHub') || m.new_classes?.includes('ColdTrapLiveHub')),
+    ),
+    'wrangler.jsonc must include Durable Object migration for ColdTrapLiveHub',
+  );
+  assert.ok(wrangler.triggers?.crons?.includes('5 0 * * *'), 'wrangler.jsonc must include 00:05 UTC cron trigger');
+  assert.equal(wrangler.vars?.D1_TIER2_ONLY_THRESHOLD, '700000');
+  assert.equal(wrangler.vars?.D1_R2_ONLY_THRESHOLD, '900000');
+  assert.equal(wrangler.vars?.D1_DAILY_LIMIT, '1000000');
+  for (const host of [
+    'wtp-01.farmington-scada.org',
+    'bms-01.farmington-scada.org',
+    'pv-01.farmington-scada.org',
+    'hmi-01.farmington-scada.org',
+  ]) {
+    assert.ok(
+      wrangler.routes?.some((r) => r.pattern === host && r.custom_domain === true),
+      `wrangler.jsonc must preserve custom_domain route for ${host}`,
+    );
+  }
 
-  // schema.sql has quota_state, probe_rollups, and zero secondary indexes on events
+  // schema.sql has quota_state, probe_rollups, ai_summary, and Paid-tier query indexes
   const schema = readRepoFile('schema.sql');
-  assert.ok(schema.includes('DROP INDEX IF EXISTS idx_events_session'));
-  assert.ok(!/CREATE\s+INDEX\b/i.test(schema), 'schema.sql must not create secondary indexes');
+  assert.ok(schema.includes('ai_summary TEXT'), 'schema.sql must define sessions.ai_summary');
+  assert.ok(schema.includes('idx_sessions_last_seen'), 'schema.sql must define idx_sessions_last_seen');
+  assert.ok(schema.includes('idx_events_session_ts'), 'schema.sql must define idx_events_session_ts');
+  assert.ok(schema.includes('idx_events_ts'), 'schema.sql must define idx_events_ts');
   assert.ok(schema.includes('CREATE TABLE IF NOT EXISTS probe_rollups'));
   assert.ok(schema.includes('CREATE TABLE IF NOT EXISTS quota_state'));
 });

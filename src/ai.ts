@@ -1,7 +1,15 @@
 import { checkAndIncrementAiCap } from './store';
-import type { AgentBrainResponse, Env, PersonaId } from './types';
+import type {
+  AgentBrainResponse,
+  Env,
+  EventRecord,
+  PersonaId,
+  SessionRecord,
+} from './types';
 
 const MODEL_ID = '@cf/meta/llama-3.3-70b-instruct-fp8-fast';
+const SUMMARY_MODEL_ID = '@cf/meta/llama-3.1-8b-instruct';
+const MAX_SUMMARY_CHARS = 240;
 
 export interface CheckinRawInput {
   model?: string;
@@ -638,6 +646,116 @@ export async function runAgentBrain(
       body,
       reasoning,
     };
+  } catch {
+    return fallback;
+  }
+}
+
+function clampSummary(text: string, maxChars = MAX_SUMMARY_CHARS): string {
+  const cleaned = text.replace(/\s+/g, ' ').replace(/^["']+|["']+$/g, '').trim();
+  if (cleaned.length <= maxChars) return cleaned;
+  return `${cleaned.slice(0, maxChars - 1).trimEnd()}…`;
+}
+
+function extractAiText(result: unknown): string | null {
+  if (typeof result === 'string') {
+    const trimmed = result.trim();
+    return trimmed || null;
+  }
+  if (!result || typeof result !== 'object') return null;
+  const resp = (result as { response?: unknown }).response;
+  if (typeof resp === 'string' && resp.trim()) {
+    return resp.trim();
+  }
+  return null;
+}
+
+function deterministicTier2Summary(
+  session: SessionRecord,
+  recentEvents: EventRecord[],
+): string {
+  const persona = session.persona || 'northgate-cold';
+  const tier = session.tier || 'unknown';
+  const score = Number.isFinite(session.score) ? Math.round(session.score) : 0;
+  const mitreList = Array.isArray(session.mitre_techniques)
+    ? session.mitre_techniques.filter((t): t is string => typeof t === 'string' && t.trim().length > 0)
+    : [];
+  const mitreText = mitreList.length > 0 ? mitreList.slice(0, 3).join(', ') : 'none';
+
+  const actions: string[] = [];
+  for (const ev of recentEvents ?? []) {
+    const kind = (ev.kind || '').trim();
+    const path = (ev.path || '').split('?')[0].trim();
+    const label = path ? `${kind} ${path}` : kind;
+    if (label && !actions.includes(label)) {
+      actions.push(label);
+    }
+    if (actions.length >= 3) break;
+  }
+  const actionsText = actions.length > 0 ? actions.join('; ') : 'high-signal interaction';
+  const asnPart = session.asn ? ` from AS${session.asn}` : '';
+
+  return clampSummary(
+    `Tier-2 ${tier} on ${persona}${asnPart} (score ${score}, MITRE: ${mitreText}). Key actions: ${actionsText}.`,
+  );
+}
+
+export async function summarizeTier2Session(
+  env: Env,
+  session: SessionRecord,
+  recentEvents: EventRecord[],
+): Promise<string> {
+  const fallback = deterministicTier2Summary(session, recentEvents);
+
+  try {
+    if (!env.AI) return fallback;
+
+    if (env.DB) {
+      const { allowed } = await checkAndIncrementAiCap(env.DB, 60, env);
+      if (!allowed) return fallback;
+    }
+
+    const sanitizedEvents = (recentEvents ?? []).slice(-8).map((ev) => ({
+      method: ev.method,
+      path: (ev.path || '/').split('?')[0].slice(0, 80),
+      status: ev.status,
+      kind: ev.kind,
+    }));
+
+    const userPayload = JSON.stringify({
+      persona: session.persona,
+      tier: session.tier,
+      score: session.score,
+      asn: session.asn,
+      as_org: session.as_org,
+      country: session.country,
+      mitre_techniques: session.mitre_techniques ?? [],
+      trapped_pages: session.trapped_pages ?? 0,
+      recent_events: sanitizedEvents,
+    });
+
+    const aiRes = await (env.AI as { run: (model: string, opts: unknown) => Promise<unknown> }).run(
+      SUMMARY_MODEL_ID,
+      {
+        messages: [
+          {
+            role: 'system',
+            content:
+              'You are a concise OT/ICS security analyst summarizing a high-signal honeypot session. Write 1-2 plain-text sentences (strictly <= 220 characters, no markdown, no bullets, no raw IPs) naming the persona, tier/score, MITRE techniques if any, and key attacker actions.',
+          },
+          {
+            role: 'user',
+            content: userPayload,
+          },
+        ],
+        max_tokens: 90,
+      },
+    );
+
+    const text = extractAiText(aiRes);
+    if (!text) return fallback;
+    const clamped = clampSummary(text);
+    return clamped || fallback;
   } catch {
     return fallback;
   }

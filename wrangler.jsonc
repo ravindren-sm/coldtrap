@@ -64,6 +64,23 @@
       "bucket_name": "coldtrap-evidence"
     }
   ],
+  "durable_objects": {
+    "bindings": [
+      {
+        "name": "LIVE_HUB",
+        "class_name": "ColdTrapLiveHub"
+      }
+    ]
+  },
+  "migrations": [
+    {
+      "tag": "v1",
+      "new_sqlite_classes": ["ColdTrapLiveHub"]
+    }
+  ],
+  "triggers": {
+    "crons": ["5 0 * * *"]
+  },
   "observability": { "enabled": true },
   "routes": [
     { "pattern": "wtp-01.farmington-scada.org", "custom_domain": true },
@@ -75,6 +92,9 @@
     "OPS_PATH": "ops-7f3k2q",
     "DEFAULT_PERSONA": "northgate-cold",
     "ACCESS_TEAM_DOMAIN": "https://solitary-boat-d37d.cloudflareaccess.com",
-    "ACCESS_AUD": "455e1a0165ef5d15726d3731373ec8512b77e2fb5703c4e35281237e5b40c446"
+    "ACCESS_AUD": "455e1a0165ef5d15726d3731373ec8512b77e2fb5703c4e35281237e5b40c446",
+    "D1_TIER2_ONLY_THRESHOLD": "700000",
+    "D1_R2_ONLY_THRESHOLD": "900000",
+    "D1_DAILY_LIMIT": "1000000"
   }
 }

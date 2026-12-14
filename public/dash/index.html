@@ -210,6 +210,36 @@
       background: var(--danger);
     }
 
+    .live-mode-badge {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.4px;
+      padding: 2px 8px;
+      border-radius: 999px;
+      border: 1px solid transparent;
+      text-transform: uppercase;
+      white-space: nowrap;
+    }
+
+    .live-mode-badge.mode-ws {
+      background: rgba(34, 197, 94, 0.16);
+      border-color: rgba(34, 197, 94, 0.5);
+      color: #86efac;
+    }
+
+    .live-mode-badge.mode-poll {
+      background: rgba(56, 189, 248, 0.16);
+      border-color: rgba(56, 189, 248, 0.5);
+      color: #bae6fd;
+    }
+
+    .live-mode-badge.mode-offline {
+      background: rgba(245, 158, 11, 0.14);
+      border-color: rgba(245, 158, 11, 0.45);
+      color: #fcd34d;
+    }
+
     .stats-grid {
       display: grid;
       grid-template-columns: repeat(4, minmax(0, 1fr));
@@ -710,6 +740,31 @@
       background: rgba(239, 68, 68, 0.09);
     }
 
+    .ai-summary-box {
+      padding: 10px 12px;
+      border-radius: 8px;
+      border: 1px solid rgba(56, 189, 248, 0.42);
+      border-left: 3px solid var(--accent-cyan);
+      background: rgba(56, 189, 248, 0.08);
+    }
+
+    .ai-summary-title {
+      font-size: 11px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.6px;
+      color: #7dd3fc;
+      margin-bottom: 4px;
+      font-family: var(--font-mono);
+    }
+
+    .ai-summary-text {
+      font-size: 13px;
+      color: var(--text-primary);
+      line-height: 1.45;
+      overflow-wrap: anywhere;
+    }
+
     .alert-box-title {
       font-size: 11px;
       font-weight: 700;
@@ -974,7 +1029,7 @@
         <div class="brand-mark">CT</div>
         <div>
           <h1 class="brand-title">ColdTrap // SOC Operations Dashboard</h1>
-          <p class="brand-sub">ColdTrap v2.1 Multi-Persona ICS Deception &amp; Tarpit Telemetry</p>
+          <p class="brand-sub">ColdTrap v2.2 Multi-Persona ICS Deception &amp; Real-Time Edge Telemetry</p>
         </div>
       </div>
       <div class="controls">
@@ -983,7 +1038,7 @@
         <button type="button" class="btn" id="btn-refresh">Refresh</button>
         <label class="toggle-label">
           <input type="checkbox" id="toggle-autopoll" checked>
-          <span>Auto-poll (5s)</span>
+          <span>Auto-live (WS / 5s)</span>
         </label>
         <button type="button" class="btn btn-primary" id="btn-replay">Replay seeded attack</button>
         <button type="button" class="btn btn-danger" id="btn-reset">Reset</button>
@@ -993,6 +1048,7 @@
     <div class="status-strip">
       <div class="status-left">
         <span class="dot" id="status-dot"></span>
+        <span class="live-mode-badge mode-offline" id="live-mode-badge">OFFLINE</span>
         <span id="status-text">Initializing SOC feed...</span>
       </div>
       <div id="edge-context">Edge: awaiting api/cf</div>
@@ -1024,19 +1080,19 @@
           <span class="quota-mode-badge quota-mode-normal" id="quota-mode-badge">normal</span>
         </div>
         <div class="quota-numbers">
-          <span><span class="quota-count-strong" id="quota-rows-written">0</span> / 100,000 rows/day</span>
+          <span><span class="quota-count-strong" id="quota-rows-written">0</span> / <span id="quota-daily-limit">100,000</span> rows/day (<span id="quota-pct">0.0%</span>)</span>
           <span id="quota-day-utc">UTC: --</span>
         </div>
         <div class="quota-track" role="progressbar" aria-valuemin="0" aria-valuemax="100000" aria-valuenow="0" id="quota-progressbar">
           <div class="quota-fill" id="quota-fill"></div>
-          <div class="quota-marker warn-mark" title="70,000 Tier-2-only threshold"></div>
-          <div class="quota-marker stop-mark" title="90,000 R2-only circuit breaker threshold"></div>
+          <div class="quota-marker warn-mark" id="quota-marker-warn" title="70,000 Tier-2-only threshold"></div>
+          <div class="quota-marker stop-mark" id="quota-marker-stop" title="90,000 R2-only circuit breaker threshold"></div>
         </div>
         <div class="quota-legend">
           <span>0</span>
-          <span>70k: Tier-2-only</span>
-          <span>90k: R2-only breaker</span>
-          <span>100k</span>
+          <span id="quota-legend-warn">70k: Tier-2-only</span>
+          <span id="quota-legend-stop">90k: R2-only breaker</span>
+          <span id="quota-legend-max">100k</span>
         </div>
       </div>
 
@@ -1066,6 +1122,7 @@
           <button type="button" class="filter-pill" data-filter="llm_agent">LLM agent</button>
           <button type="button" class="filter-pill" data-filter="scraper">Scraper</button>
           <button type="button" class="filter-pill" data-filter="human">Human</button>
+          <button type="button" class="filter-pill" data-filter="unknown">Unknown</button>
         </div>
         <div class="filter-pills" id="persona-filter-pills">
           <span class="filter-group-label">Persona:</span>
@@ -1095,6 +1152,24 @@
       };
 
       var PERSONA_LABELS = {
+        "northgate-cold": "Cold Storage",
+        "water-wtp": "Water WTP",
+        "bms-hvac": "BMS HVAC",
+        "solar-der": "Solar DER"
+      };
+
+      var TIER_FILTER_LABELS = {
+        all: "All",
+        flagged: "Flagged",
+        self_identified: "Self-identified",
+        llm_agent: "LLM agent",
+        scraper: "Scraper",
+        human: "Human",
+        unknown: "Unknown"
+      };
+
+      var PERSONA_FILTER_LABELS = {
+        all: "All",
         "northgate-cold": "Cold Storage",
         "water-wtp": "Water WTP",
         "bms-hvac": "BMS HVAC",
@@ -1143,6 +1218,7 @@
           persona: "northgate-cold",
           network_prefix: "54.239.0.0/24",
           mitre_techniques: ["T0883", "AML.T0051.001", "T0859", "T0836", "T0831"],
+          ai_summary: "Autonomous agent from AS16509 (Amazon) triggered prompt canary and attempted Room 3 setpoint sabotage (-20 °C -> +10 °C) on Northgate Cold Storage; stalled 14.8s in drip-feed tarpit (T0883, T0836, AML.T0051.001).",
           synthetic: true,
           checkin: null,
           attempted_writes: [
@@ -1270,7 +1346,12 @@
         filter: "all",
         personaFilter: "all",
         pollTimer: null,
-        isOnline: false
+        isOnline: false,
+        ws: null,
+        wsConnected: false,
+        wsReconnectTimer: null,
+        wsReconnectAttempts: 0,
+        wsDebounceTimer: null
       };
 
       var els = {
@@ -1279,6 +1360,7 @@
         btnReplay: document.getElementById("btn-replay"),
         btnReset: document.getElementById("btn-reset"),
         statusDot: document.getElementById("status-dot"),
+        liveModeBadge: document.getElementById("live-mode-badge"),
         statusText: document.getElementById("status-text"),
         edgeContext: document.getElementById("edge-context"),
         statTotal: document.getElementById("stat-total"),
@@ -1287,9 +1369,16 @@
         statSecondsWasted: document.getElementById("stat-seconds-wasted"),
         quotaModeBadge: document.getElementById("quota-mode-badge"),
         quotaRowsWritten: document.getElementById("quota-rows-written"),
+        quotaDailyLimit: document.getElementById("quota-daily-limit"),
+        quotaPct: document.getElementById("quota-pct"),
         quotaDayUtc: document.getElementById("quota-day-utc"),
         quotaProgressbar: document.getElementById("quota-progressbar"),
         quotaFill: document.getElementById("quota-fill"),
+        quotaMarkerWarn: document.getElementById("quota-marker-warn"),
+        quotaMarkerStop: document.getElementById("quota-marker-stop"),
+        quotaLegendWarn: document.getElementById("quota-legend-warn"),
+        quotaLegendStop: document.getElementById("quota-legend-stop"),
+        quotaLegendMax: document.getElementById("quota-legend-max"),
         statProbeRollups: document.getElementById("stat-probe-rollups"),
         probeRollupsSummary: document.getElementById("probe-rollups-summary"),
         probeRollupsList: document.getElementById("probe-rollups-list"),
@@ -1342,6 +1431,38 @@
       function setStatus(mode, message) {
         els.statusDot.className = "dot" + (mode === "offline" ? " offline" : mode === "error" ? " error" : "");
         els.statusText.textContent = message;
+      }
+
+      function setLiveMode(mode) {
+        if (!els.liveModeBadge) return;
+        if (mode === "ws") {
+          els.liveModeBadge.className = "live-mode-badge mode-ws";
+          els.liveModeBadge.textContent = "LIVE · WS";
+        } else if (mode === "poll") {
+          els.liveModeBadge.className = "live-mode-badge mode-poll";
+          els.liveModeBadge.textContent = "LIVE · POLL";
+        } else {
+          els.liveModeBadge.className = "live-mode-badge mode-offline";
+          els.liveModeBadge.textContent = "OFFLINE";
+        }
+      }
+
+      function positiveNum(val, fallback) {
+        var n = Number(val);
+        return Number.isFinite(n) && n > 0 ? n : fallback;
+      }
+
+      function formatCompactCount(num) {
+        var n = Number(num) || 0;
+        if (n >= 1000000) {
+          var m = n / 1000000;
+          return (Number.isInteger(m) ? String(m) : m.toFixed(1)) + "M";
+        }
+        if (n >= 1000) {
+          var k = n / 1000;
+          return (Number.isInteger(k) ? String(k) : k.toFixed(1)) + "k";
+        }
+        return String(n);
       }
 
       function mergedSessions() {
@@ -1490,6 +1611,14 @@
           body.appendChild(mitreRow);
         }
 
+        var aiSummaryText = typeof s.ai_summary === "string" ? s.ai_summary.trim() : "";
+        if (aiSummaryText) {
+          var aiBox = el("div", "ai-summary-box");
+          aiBox.appendChild(el("div", "ai-summary-title", "AI Incident Summary"));
+          aiBox.appendChild(el("div", "ai-summary-text", aiSummaryText));
+          body.appendChild(aiBox);
+        }
+
         if (Array.isArray(s.attempted_writes) && s.attempted_writes.length > 0) {
           var writeBox = el("div", "alert-box");
           writeBox.appendChild(el("div", "alert-box-title", "Attempted HMI Setpoint Writes (Session-Isolated)"));
@@ -1626,20 +1755,51 @@
           day_utc: new Date().toISOString().slice(0, 10),
           rows_written: 0,
           mode: "normal",
-          warn_threshold: 70000,
-          hard_stop_threshold: 90000
+          tier2Threshold: 70000,
+          r2OnlyThreshold: 90000,
+          dailyLimit: 100000
         };
         var rowsWritten = Math.max(0, Number(q.rows_written) || 0);
+        var tier2Threshold = positiveNum(q.tier2Threshold, positiveNum(q.warn_threshold, 70000));
+        var r2OnlyThreshold = positiveNum(q.r2OnlyThreshold, positiveNum(q.hard_stop_threshold, 90000));
+        var dailyLimit = positiveNum(q.dailyLimit, 100000);
         var mode = (q.mode === "tier2_only" || q.mode === "r2_only") ? q.mode : "normal";
-        var pct = Math.min(100, Math.round((rowsWritten / 100000) * 1000) / 10);
+        var pct = Math.min(100, Math.round((rowsWritten / dailyLimit) * 1000) / 10);
+        var warnPct = Math.min(100, Math.max(0, (tier2Threshold / dailyLimit) * 100));
+        var stopPct = Math.min(100, Math.max(0, (r2OnlyThreshold / dailyLimit) * 100));
 
         els.quotaRowsWritten.textContent = rowsWritten.toLocaleString();
+        if (els.quotaDailyLimit) {
+          els.quotaDailyLimit.textContent = dailyLimit.toLocaleString();
+        }
+        if (els.quotaPct) {
+          els.quotaPct.textContent = pct.toFixed(1) + "%";
+        }
         els.quotaDayUtc.textContent = "UTC: " + String(q.day_utc || "--");
         els.quotaModeBadge.textContent = mode;
         els.quotaModeBadge.className = "quota-mode-badge quota-mode-" + mode;
-        els.quotaProgressbar.setAttribute("aria-valuenow", String(Math.min(100000, rowsWritten)));
+        els.quotaProgressbar.setAttribute("aria-valuemax", String(dailyLimit));
+        els.quotaProgressbar.setAttribute("aria-valuenow", String(Math.min(dailyLimit, rowsWritten)));
         els.quotaFill.style.width = pct + "%";
         els.quotaFill.className = "quota-fill" + (mode === "r2_only" ? " danger" : mode === "tier2_only" ? " warn" : "");
+
+        if (els.quotaMarkerWarn) {
+          els.quotaMarkerWarn.style.left = warnPct + "%";
+          els.quotaMarkerWarn.title = tier2Threshold.toLocaleString() + " Tier-2-only threshold";
+        }
+        if (els.quotaMarkerStop) {
+          els.quotaMarkerStop.style.left = stopPct + "%";
+          els.quotaMarkerStop.title = r2OnlyThreshold.toLocaleString() + " R2-only circuit breaker threshold";
+        }
+        if (els.quotaLegendWarn) {
+          els.quotaLegendWarn.textContent = formatCompactCount(tier2Threshold) + ": Tier-2-only";
+        }
+        if (els.quotaLegendStop) {
+          els.quotaLegendStop.textContent = formatCompactCount(r2OnlyThreshold) + ": R2-only breaker";
+        }
+        if (els.quotaLegendMax) {
+          els.quotaLegendMax.textContent = formatCompactCount(dailyLimit);
+        }
 
         var rollups = state.probeRollups || { total_hits: 0, rows: [] };
         var totalHits = Math.max(0, Number(rollups.total_hits) || 0);
@@ -1665,11 +1825,73 @@
         els.probeRollupsList.appendChild(rFrag);
       }
 
+      function updateFilterPillCounts(sessions) {
+        var tierCounts = {
+          all: sessions.length,
+          flagged: 0,
+          self_identified: 0,
+          llm_agent: 0,
+          scraper: 0,
+          human: 0,
+          unknown: 0
+        };
+        var personaCounts = {
+          all: sessions.length,
+          "northgate-cold": 0,
+          "water-wtp": 0,
+          "bms-hvac": 0,
+          "solar-der": 0
+        };
+        for (var i = 0; i < sessions.length; i++) {
+          var s = sessions[i];
+          if (isFlagged(s)) {
+            tierCounts.flagged += 1;
+          }
+          var sTier = TIER_LABELS[s.tier] ? s.tier : "unknown";
+          if (Object.prototype.hasOwnProperty.call(tierCounts, sTier)) {
+            tierCounts[sTier] += 1;
+          }
+          var sPersona = PERSONA_LABELS[s.persona] ? s.persona : "northgate-cold";
+          if (Object.prototype.hasOwnProperty.call(personaCounts, sPersona)) {
+            personaCounts[sPersona] += 1;
+          }
+        }
+        var tierButtons = els.filterPills ? els.filterPills.querySelectorAll(".filter-pill") : [];
+        for (var t = 0; t < tierButtons.length; t++) {
+          var tf = tierButtons[t].dataset.filter;
+          var tLabel = TIER_FILTER_LABELS[tf] || tf;
+          var tCount = Object.prototype.hasOwnProperty.call(tierCounts, tf) ? tierCounts[tf] : 0;
+          tierButtons[t].textContent = tLabel + " (" + tCount + ")";
+        }
+        var personaButtons = els.personaFilterPills ? els.personaFilterPills.querySelectorAll(".filter-pill") : [];
+        for (var p = 0; p < personaButtons.length; p++) {
+          var pf = personaButtons[p].dataset.persona;
+          var pLabel = PERSONA_FILTER_LABELS[pf] || pf;
+          var pCount = Object.prototype.hasOwnProperty.call(personaCounts, pf) ? personaCounts[pf] : 0;
+          personaButtons[p].textContent = pLabel + " (" + pCount + ")";
+        }
+      }
+
+      function resetFilters() {
+        state.filter = "all";
+        state.personaFilter = "all";
+        var tierButtons = els.filterPills ? els.filterPills.querySelectorAll(".filter-pill") : [];
+        for (var i = 0; i < tierButtons.length; i++) {
+          tierButtons[i].classList.toggle("active", tierButtons[i].dataset.filter === "all");
+        }
+        var personaButtons = els.personaFilterPills ? els.personaFilterPills.querySelectorAll(".filter-pill") : [];
+        for (var j = 0; j < personaButtons.length; j++) {
+          personaButtons[j].classList.toggle("active", personaButtons[j].dataset.persona === "all");
+        }
+        render();
+      }
+
       function render() {
         renderQuotaAndRollups();
 
         var sessions = mergedSessions();
         var stats = computeStats(sessions);
+        updateFilterPillCounts(sessions);
 
         els.statTotal.textContent = String(stats.total_sessions);
         els.statFlagged.textContent = String(stats.flagged_agents);
@@ -1677,11 +1899,12 @@
         els.statSecondsWasted.textContent = formatSeconds(stats.seconds_wasted);
 
         var filtered = sessions.filter(function (s) {
+          var sTier = TIER_LABELS[s.tier] ? s.tier : "unknown";
           var tierMatch = true;
           if (state.filter === "flagged") tierMatch = isFlagged(s);
-          else if (state.filter !== "all") tierMatch = s.tier === state.filter;
+          else if (state.filter !== "all") tierMatch = sTier === state.filter;
 
-          var sPersona = s.persona || "northgate-cold";
+          var sPersona = PERSONA_LABELS[s.persona] ? s.persona : "northgate-cold";
           var personaMatch = state.personaFilter === "all" || sPersona === state.personaFilter;
           return tierMatch && personaMatch;
         });
@@ -1694,6 +1917,14 @@
           empty.appendChild(el("p", "", sessions.length === 0
             ? "Browse /, run rogue_agent.py, or click \"Replay seeded attack\" to inspect a complete 4-layer detection trace."
             : "Select another tier or persona filter to view captured sessions."));
+          if (sessions.length > 0) {
+            var resetBtn = el("button", "btn btn-primary", "Reset filters");
+            resetBtn.type = "button";
+            resetBtn.id = "btn-reset-filters";
+            resetBtn.style.marginTop = "12px";
+            resetBtn.addEventListener("click", resetFilters);
+            empty.appendChild(resetBtn);
+          }
           els.sessionsContainer.appendChild(empty);
           return;
         }
@@ -1715,6 +1946,7 @@
       function fetchSessions() {
         if (window.location && window.location.protocol === "file:") {
           state.isOnline = false;
+          setLiveMode("offline");
           setStatus("offline", "Offline mode (file://) — click \"Replay seeded attack\" for zero-network demo");
           render();
           return Promise.resolve();
@@ -1733,12 +1965,21 @@
             state.liveStats = data.stats || null;
             state.quota = data.quota || null;
             state.probeRollups = data.probe_rollups || null;
-            setStatus("online", "Connected to ColdTrap Worker D1/R2 telemetry");
+            if (state.wsConnected) {
+              setLiveMode("ws");
+              setStatus("online", "Real-time WebSocket stream active (0 D1 reads while idle)");
+            } else {
+              setLiveMode(els.toggleAutopoll.checked ? "poll" : "offline");
+              setStatus("online", "Connected to ColdTrap Worker D1/R2 telemetry");
+            }
             els.lastUpdated.textContent = "Last sync: " + formatTime(Date.now());
             render();
           })
           .catch(function (err) {
             state.isOnline = false;
+            if (!state.wsConnected) {
+              setLiveMode("offline");
+            }
             setStatus("offline", "Offline / API unreachable (" + (err && err.message ? err.message : "network error") + ") — local replay remains available");
             render();
           });
@@ -1833,16 +2074,172 @@
           });
       }
 
-      function updateAutoPoll() {
+      function stopPolling() {
         if (state.pollTimer) {
           clearInterval(state.pollTimer);
           state.pollTimer = null;
         }
+      }
+
+      function startPolling() {
+        stopPolling();
+        if (!els.toggleAutopoll.checked) return;
+        if (window.location && window.location.protocol === "file:") return;
+        state.pollTimer = setInterval(function () {
+          if (state.wsConnected) {
+            stopPolling();
+            return;
+          }
+          fetchSessions();
+        }, 5000);
+      }
+
+      function scheduleDebouncedRefresh() {
+        if (state.wsDebounceTimer) {
+          clearTimeout(state.wsDebounceTimer);
+        }
+        state.wsDebounceTimer = setTimeout(function () {
+          state.wsDebounceTimer = null;
+          fetchSessions();
+        }, 800);
+      }
+
+      function applyLiveHitFrame(frame) {
+        if (!frame || frame.type !== "hit") return;
+        var summaryMsg = "Live hit: " + (frame.persona || "northgate-cold") + " · " + (frame.eventKind || "event") + " " + (frame.path || "/");
+        if (frame.score !== undefined && frame.score !== null) {
+          summaryMsg += " (score " + (Number(frame.score) || 0) + ")";
+        }
+        setStatus("online", summaryMsg);
+        els.lastUpdated.textContent = "Live event: " + formatTime(frame.ts || Date.now());
+
+        if (frame.sessionId) {
+          var sid = String(frame.sessionId);
+          var found = false;
+          for (var i = 0; i < state.liveSessions.length; i++) {
+            var sess = state.liveSessions[i];
+            if (sess && String(sess.id) === sid) {
+              sess.last_seen = frame.ts || Date.now();
+              if (frame.tier) sess.tier = frame.tier;
+              if (frame.score !== undefined && frame.score !== null) sess.score = Number(frame.score) || sess.score;
+              if (frame.persona) sess.persona = frame.persona;
+              if (Array.isArray(frame.mitre) && frame.mitre.length > 0) sess.mitre_techniques = frame.mitre;
+              if (typeof frame.aiSummary === "string" && frame.aiSummary.trim()) sess.ai_summary = frame.aiSummary.trim();
+              found = true;
+              break;
+            }
+          }
+          if (found) {
+            render();
+          }
+        }
+        scheduleDebouncedRefresh();
+      }
+
+      function closeLiveSocket() {
+        if (state.wsReconnectTimer) {
+          clearTimeout(state.wsReconnectTimer);
+          state.wsReconnectTimer = null;
+        }
+        if (state.ws) {
+          try {
+            state.ws.onopen = null;
+            state.ws.onmessage = null;
+            state.ws.onclose = null;
+            state.ws.onerror = null;
+            state.ws.close();
+          } catch (_err) {
+            // ignore close errors
+          }
+          state.ws = null;
+        }
+        state.wsConnected = false;
+      }
+
+      function scheduleWsReconnect() {
+        if (state.wsReconnectTimer || !els.toggleAutopoll.checked) return;
+        if (window.location && window.location.protocol === "file:") return;
+        var delay = Math.min(30000, 5000 * Math.pow(2, Math.min(state.wsReconnectAttempts, 3)));
+        state.wsReconnectAttempts += 1;
+        state.wsReconnectTimer = setTimeout(function () {
+          state.wsReconnectTimer = null;
+          connectLiveSocket();
+        }, delay);
+      }
+
+      function connectLiveSocket() {
+        if (!els.toggleAutopoll.checked) return;
+        if (window.location && window.location.protocol === "file:") {
+          setLiveMode("offline");
+          return;
+        }
+        if (typeof WebSocket === "undefined") {
+          setLiveMode(state.isOnline ? "poll" : "offline");
+          startPolling();
+          return;
+        }
+        if (state.ws && (state.ws.readyState === WebSocket.OPEN || state.ws.readyState === WebSocket.CONNECTING)) {
+          return;
+        }
+        try {
+          var liveUrl = new URL("api/live", window.location.href);
+          liveUrl.protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
+          var ws = new WebSocket(liveUrl.toString());
+          state.ws = ws;
+
+          ws.onopen = function () {
+            state.wsConnected = true;
+            state.wsReconnectAttempts = 0;
+            stopPolling();
+            setLiveMode("ws");
+            setStatus("online", "Real-time WebSocket stream active (0 D1 reads while idle)");
+          };
+
+          ws.onmessage = function (ev) {
+            try {
+              var frame = JSON.parse(ev.data);
+              if (frame && frame.type === "hit") {
+                applyLiveHitFrame(frame);
+              }
+            } catch (_parseErr) {
+              // ignore non-JSON frames
+            }
+          };
+
+          ws.onclose = function () {
+            state.wsConnected = false;
+            state.ws = null;
+            if (els.toggleAutopoll.checked) {
+              setLiveMode(state.isOnline ? "poll" : "offline");
+              startPolling();
+              scheduleWsReconnect();
+            } else {
+              setLiveMode("offline");
+            }
+          };
+
+          ws.onerror = function () {
+            if (state.ws && state.ws.readyState !== WebSocket.CLOSED) {
+              try { state.ws.close(); } catch (_err) { /* noop */ }
+            }
+          };
+        } catch (_err) {
+          state.wsConnected = false;
+          setLiveMode(state.isOnline ? "poll" : "offline");
+          startPolling();
+        }
+      }
+
+      function updateAutoPoll() {
         if (els.toggleAutopoll.checked) {
-          state.pollTimer = setInterval(function () {
-            if (window.location && window.location.protocol === "file:") return;
-            fetchSessions();
-          }, 5000);
+          connectLiveSocket();
+          if (!state.wsConnected) {
+            startPolling();
+          }
+        } else {
+          stopPolling();
+          closeLiveSocket();
+          setLiveMode("offline");
         }
       }
 
@@ -1872,7 +2269,7 @@
           if (personaAll) personaAll.click();
           var pill = els.filterPills ? els.filterPills.querySelector('.filter-pill[data-filter="flagged"]') : null;
           if (pill) pill.click();
-          var target = document.getElementById("sessions-body") || document.querySelector(".table-wrap");
+          var target = document.getElementById("sessions-container") || document.getElementById("sessions-body") || document.querySelector(".table-wrap");
           if (target) target.scrollIntoView({ behavior: "smooth", block: "start" });
         });
       }

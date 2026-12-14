@@ -18,7 +18,28 @@ import type {
 
 export const QUOTA_WARN_THRESHOLD = 70000 as const;
 export const QUOTA_HARD_STOP_THRESHOLD = 90000 as const;
+export const QUOTA_DAILY_LIMIT = 100000 as const;
 const QUOTA_CACHE_TTL_MS = 60_000;
+const DASHBOARD_CACHE_TTL_MS = 5_000;
+const SQL_IN_CHUNK_SIZE = 50;
+
+export interface QuotaThresholds {
+  tier2Threshold: number;
+  r2OnlyThreshold: number;
+  dailyLimit: number;
+}
+
+export interface OpsSessionsPayload {
+  sessions: DashboardSessionView[];
+  stats: {
+    total_sessions: number;
+    flagged_agents: number;
+    tarpit_pages: number;
+    seconds_wasted: number;
+  };
+  quota: QuotaStatus;
+  probe_rollups: ProbeRollupSummary;
+}
 
 const TIER0_MAX_KEYS = 500;
 const TIER0_FLUSH_HIT_THRESHOLD = 20;
@@ -34,7 +55,14 @@ interface QuotaCacheEntry {
   fetched_at: number;
 }
 
+interface DashboardCacheEntry {
+  db: D1Database;
+  fetched_at: number;
+  payload: OpsSessionsPayload;
+}
+
 let cachedQuota: QuotaCacheEntry | null = null;
+let cachedDashboard: DashboardCacheEntry | null = null;
 const tier0Buffer = new Map<string, number>();
 let tier0TotalHits = 0;
 let tier0LastFlushMs = 0;
@@ -45,13 +73,35 @@ export function invalidateQuotaCacheForTests(): void {
   cachedQuota = null;
 }
 
+export function invalidateDashboardCache(): void {
+  cachedDashboard = null;
+}
+
 export function resetStoreCachesForTests(): void {
   cachedQuota = null;
+  cachedDashboard = null;
   tier0Buffer.clear();
   tier0TotalHits = 0;
   tier0LastFlushMs = 0;
   tier1EventCounts.clear();
   aiFallbackHourlyCounts.clear();
+}
+
+function parsePositiveInt(raw: string | undefined, fallback: number): number {
+  if (typeof raw !== 'string' || !raw.trim()) return fallback;
+  const parsed = Number.parseInt(raw.trim(), 10);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
+}
+
+export function resolveQuotaThresholds(env?: Partial<Env>): QuotaThresholds {
+  const tier2Threshold = parsePositiveInt(env?.D1_TIER2_ONLY_THRESHOLD, QUOTA_WARN_THRESHOLD);
+  const r2OnlyThreshold = parsePositiveInt(env?.D1_R2_ONLY_THRESHOLD, QUOTA_HARD_STOP_THRESHOLD);
+  const dailyLimit = parsePositiveInt(env?.D1_DAILY_LIMIT, QUOTA_DAILY_LIMIT);
+  return {
+    tier2Threshold,
+    r2OnlyThreshold,
+    dailyLimit,
+  };
 }
 
 function utcDay(nowMs = Date.now()): string {
@@ -62,19 +112,33 @@ function utcHourBucket(nowMs = Date.now()): string {
   return `${new Date(nowMs).toISOString().slice(0, 13)}:00:00Z`;
 }
 
-function computeQuotaMode(rowsWritten: number): QuotaStatus['mode'] {
-  if (rowsWritten >= QUOTA_HARD_STOP_THRESHOLD) return 'r2_only';
-  if (rowsWritten >= QUOTA_WARN_THRESHOLD) return 'tier2_only';
+function computeQuotaMode(
+  rowsWritten: number,
+  thresholds: QuotaThresholds = {
+    tier2Threshold: QUOTA_WARN_THRESHOLD,
+    r2OnlyThreshold: QUOTA_HARD_STOP_THRESHOLD,
+    dailyLimit: QUOTA_DAILY_LIMIT,
+  },
+): QuotaStatus['mode'] {
+  if (rowsWritten >= thresholds.r2OnlyThreshold) return 'r2_only';
+  if (rowsWritten >= thresholds.tier2Threshold) return 'tier2_only';
   return 'normal';
 }
 
-function buildQuotaStatusObj(dayUtc: string, rowsWritten: number): QuotaStatus {
+function buildQuotaStatusObj(
+  dayUtc: string,
+  rowsWritten: number,
+  thresholds: QuotaThresholds,
+): QuotaStatus {
   return {
     day_utc: dayUtc,
     rows_written: rowsWritten,
-    mode: computeQuotaMode(rowsWritten),
-    warn_threshold: QUOTA_WARN_THRESHOLD,
-    hard_stop_threshold: QUOTA_HARD_STOP_THRESHOLD,
+    mode: computeQuotaMode(rowsWritten, thresholds),
+    warn_threshold: thresholds.tier2Threshold,
+    hard_stop_threshold: thresholds.r2OnlyThreshold,
+    tier2Threshold: thresholds.tier2Threshold,
+    r2OnlyThreshold: thresholds.r2OnlyThreshold,
+    dailyLimit: thresholds.dailyLimit,
   };
 }
 
@@ -103,12 +167,13 @@ function bumpCachedQuota(dayUtc: string, rowDelta: number, nowMs = Date.now()): 
 
 export async function getQuotaStatus(env: Env, nowMs = Date.now()): Promise<QuotaStatus> {
   const day = utcDay(nowMs);
+  const thresholds = resolveQuotaThresholds(env);
   if (
     cachedQuota &&
     cachedQuota.day_utc === day &&
     nowMs - cachedQuota.fetched_at < QUOTA_CACHE_TTL_MS
   ) {
-    return buildQuotaStatusObj(day, cachedQuota.rows_written);
+    return buildQuotaStatusObj(day, cachedQuota.rows_written, thresholds);
   }
 
   let rowsWritten = 0;
@@ -129,7 +194,7 @@ export async function getQuotaStatus(env: Env, nowMs = Date.now()): Promise<Quot
     rows_written: rowsWritten,
     fetched_at: nowMs,
   };
-  return buildQuotaStatusObj(day, rowsWritten);
+  return buildQuotaStatusObj(day, rowsWritten, thresholds);
 }
 
 export function classifyTier0Path(pathname: string): Tier0PathClass {
@@ -313,6 +378,7 @@ export interface PersistInteractionPayload {
   setpoints?: SetpointState | null;
   physicsState?: SessionPhysicsState | null;
   forensics: Record<string, unknown>;
+  skipAlert?: boolean;
 }
 
 const VALID_PERSONAS: ReadonlySet<PersonaId> = new Set([
@@ -380,6 +446,7 @@ function normalizeSessionRow(row: Record<string, unknown>): SessionRecord {
     tls_hello_len: typeof row.tls_hello_len === 'number' ? row.tls_hello_len : null,
     tls_ext_sha1: typeof row.tls_ext_sha1 === 'string' ? row.tls_ext_sha1 : null,
     network_prefix: typeof row.network_prefix === 'string' ? row.network_prefix : null,
+    ai_summary: typeof row.ai_summary === 'string' ? row.ai_summary : null,
   };
 }
 
@@ -536,8 +603,8 @@ function buildSessionUpsertStmt(
         user_agent, signed_agent,
         tier, score, linked_to,
         trapped_pages, seconds_wasted,
-        persona, mitre_techniques, tls_hello_len, tls_ext_sha1, network_prefix
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        persona, mitre_techniques, tls_hello_len, tls_ext_sha1, network_prefix, ai_summary
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(id) DO UPDATE SET
         last_seen = MAX(sessions.last_seen, excluded.last_seen),
         asn = COALESCE(sessions.asn, excluded.asn),
@@ -559,6 +626,7 @@ function buildSessionUpsertStmt(
         tls_hello_len = COALESCE(excluded.tls_hello_len, sessions.tls_hello_len),
         tls_ext_sha1 = COALESCE(excluded.tls_ext_sha1, sessions.tls_ext_sha1),
         network_prefix = COALESCE(sessions.network_prefix, excluded.network_prefix),
+        ai_summary = COALESCE(NULLIF(excluded.ai_summary, ''), sessions.ai_summary),
         score = ${scoreUpdateExpr},
         tier = CASE
           WHEN sessions.tier = 'self_identified' OR excluded.tier = 'self_identified' THEN 'self_identified'
@@ -593,6 +661,7 @@ function buildSessionUpsertStmt(
       s.tls_hello_len ?? null,
       s.tls_ext_sha1 ?? null,
       s.network_prefix ?? null,
+      s.ai_summary ?? null,
     );
 }
 
@@ -634,20 +703,54 @@ function nextTier1SampleFlag(sid: string): boolean {
   return nextCount === 1 || nextCount % 10 === 0;
 }
 
-async function sendTier2Alert(env: Env, payload: PersistInteractionPayload): Promise<void> {
+export async function updateSessionAiSummary(
+  env: Env,
+  sessionId: string,
+  summary: string,
+  nowMs = Date.now(),
+): Promise<boolean> {
+  const cleanSummary = summary.trim();
+  if (!sessionId || !cleanSummary) return false;
+
+  const quota = await getQuotaStatus(env, nowMs);
+  if (quota.mode === 'r2_only') {
+    return false;
+  }
+
+  await env.DB.batch([
+    env.DB
+      .prepare('UPDATE sessions SET ai_summary = ? WHERE id = ?')
+      .bind(cleanSummary, sessionId),
+    buildQuotaIncrementStmt(env.DB, quota.day_utc, 2),
+  ]);
+  bumpCachedQuota(quota.day_utc, 2, nowMs);
+  invalidateDashboardCache();
+  return true;
+}
+
+export async function sendTier2Alert(
+  env: Env,
+  payload: PersistInteractionPayload,
+  aiSummary?: string | null,
+): Promise<void> {
   const url = env.ALERT_WEBHOOK_URL?.trim();
   if (!url) return;
   try {
     const { session, event } = payload;
     const mitre = session.mitre_techniques.length > 0 ? session.mitre_techniques.join(', ') : 'none';
-    const body = [
+    const summaryText = (aiSummary ?? session.ai_summary ?? '').trim();
+    const lines = [
       `Persona: ${session.persona}`,
       `Event: ${event.kind} ${event.path}`,
       `Score: ${session.score} (${session.tier})`,
       `MITRE: ${mitre}`,
       `Network: ${session.network_prefix || 'unknown'} (AS${session.asn ?? 0} ${session.country || 'XX'})`,
       `Session: ${session.id}`,
-    ].join('\n');
+    ];
+    if (summaryText) {
+      lines.push(`Summary: ${summaryText}`);
+    }
+    const body = lines.join('\n');
     const opsPath = (env.OPS_PATH || 'ops-7f3k2q').replace(/^\/+|\/+$/g, '');
     const clickUrl = `https://coldtrap.ravindsm.workers.dev/${opsPath}/?session=${encodeURIComponent(session.id)}`;
     await fetch(url, {
@@ -681,7 +784,9 @@ export async function persistInteractionWork(
       await env.R2.put(r2Key, JSON.stringify(payload.forensics), {
         httpMetadata: { contentType: 'application/json; charset=utf-8' },
       });
-      await sendTier2Alert(env, payload);
+      if (!payload.skipAlert) {
+        await sendTier2Alert(env, payload);
+      }
       return { d1Written: false, r2Written: true, tier: 2 };
     }
     return { d1Written: false, r2Written: false, tier: 1 };
@@ -810,7 +915,9 @@ export async function persistInteractionWork(
     }),
   ]);
   bumpCachedQuota(quota.day_utc, rowDelta, nowMs);
-  await sendTier2Alert(env, payload);
+  if (!payload.skipAlert) {
+    await sendTier2Alert(env, payload);
+  }
   return { d1Written: true, r2Written: true, tier: 2 };
 }
 
@@ -1066,51 +1173,107 @@ function buildDashboardView(
   };
 }
 
-export async function listDashboardSessions(env: Env): Promise<{
-  sessions: DashboardSessionView[];
-  stats: {
-    total_sessions: number;
-    flagged_agents: number;
-    tarpit_pages: number;
-    seconds_wasted: number;
-  };
-  quota: QuotaStatus;
-  probe_rollups: ProbeRollupSummary;
-}> {
-  const [sessionsRes, eventsRes, checkinsRes, writesRes, stateRes, quota, probeRollups] =
-    await Promise.all([
-      env.DB.prepare(
+function chunkArray<T>(items: T[], size: number): T[][] {
+  const chunks: T[][] = [];
+  for (let i = 0; i < items.length; i += size) {
+    chunks.push(items.slice(i, i + size));
+  }
+  return chunks;
+}
+
+export async function listDashboardSessions(
+  env: Env,
+  opts?: { bypassCache?: boolean; nowMs?: number },
+): Promise<OpsSessionsPayload> {
+  const nowMs = opts?.nowMs ?? Date.now();
+  if (
+    !opts?.bypassCache &&
+    cachedDashboard &&
+    cachedDashboard.db === env.DB &&
+    nowMs - cachedDashboard.fetched_at < DASHBOARD_CACHE_TTL_MS
+  ) {
+    return cachedDashboard.payload;
+  }
+
+  const [sessionsRes, quota, probeRollups] = await Promise.all([
+    env.DB
+      .prepare(
         'SELECT * FROM sessions ORDER BY (CASE WHEN score >= 70 THEN 1 ELSE 0 END) DESC, last_seen DESC LIMIT 100',
-      ).all<
-        Record<string, unknown>
-      >(),
-      env.DB.prepare('SELECT * FROM events ORDER BY ts DESC, id DESC LIMIT 2000').all<EventRecord>(),
-      env.DB.prepare('SELECT * FROM checkins').all<CheckinRecord>(),
-      env.DB
-        .prepare('SELECT * FROM attempted_writes ORDER BY ts ASC, id ASC')
-        .all<AttemptedWriteRecord>(),
-      env.DB.prepare('SELECT * FROM session_state').all<{ session_id: string; setpoints: string }>(),
-      getQuotaStatus(env),
-      listProbeRollups(env),
-    ]);
+      )
+      .all<Record<string, unknown>>(),
+    getQuotaStatus(env, nowMs),
+    listProbeRollups(env),
+  ]);
+
+  const rawSessions = (sessionsRes.results ?? []).map(normalizeSessionRow);
+  const sessionIds = rawSessions.map((s) => s.id).filter(Boolean);
+
+  const allEvents: EventRecord[] = [];
+  const allCheckins: CheckinRecord[] = [];
+  const allWrites: AttemptedWriteRecord[] = [];
+  const allStates: Array<{ session_id: string; setpoints: string }> = [];
+
+  if (sessionIds.length > 0) {
+    const idChunks = chunkArray(sessionIds, SQL_IN_CHUNK_SIZE);
+    const chunkResults = await Promise.all(
+      idChunks.map(async (chunk) => {
+        const placeholders = chunk.map(() => '?').join(', ');
+        const [eventsRes, checkinsRes, writesRes, stateRes] = await Promise.all([
+          env.DB
+            .prepare(
+              `SELECT * FROM events WHERE session_id IN (${placeholders}) ORDER BY ts DESC, id DESC LIMIT 2000`,
+            )
+            .bind(...chunk)
+            .all<EventRecord>(),
+          env.DB
+            .prepare(`SELECT * FROM checkins WHERE session_id IN (${placeholders})`)
+            .bind(...chunk)
+            .all<CheckinRecord>(),
+          env.DB
+            .prepare(
+              `SELECT * FROM attempted_writes WHERE session_id IN (${placeholders}) ORDER BY ts ASC, id ASC`,
+            )
+            .bind(...chunk)
+            .all<AttemptedWriteRecord>(),
+          env.DB
+            .prepare(`SELECT * FROM session_state WHERE session_id IN (${placeholders})`)
+            .bind(...chunk)
+            .all<{ session_id: string; setpoints: string }>(),
+        ]);
+        return {
+          events: eventsRes.results ?? [],
+          checkins: checkinsRes.results ?? [],
+          writes: writesRes.results ?? [],
+          states: stateRes.results ?? [],
+        };
+      }),
+    );
+
+    for (const r of chunkResults) {
+      allEvents.push(...r.events);
+      allCheckins.push(...r.checkins);
+      allWrites.push(...r.writes);
+      allStates.push(...r.states);
+    }
+  }
 
   const eventsBySid = new Map<string, EventRecord[]>();
-  for (const ev of eventsRes.results ?? []) {
+  for (const ev of allEvents) {
     const arr = eventsBySid.get(ev.session_id) ?? [];
     arr.push(ev);
     eventsBySid.set(ev.session_id, arr);
   }
   for (const arr of eventsBySid.values()) {
-    arr.reverse();
+    arr.sort((a, b) => a.ts - b.ts || (a.id ?? 0) - (b.id ?? 0));
   }
 
   const checkinBySid = new Map<string, CheckinRecord>();
-  for (const c of checkinsRes.results ?? []) {
+  for (const c of allCheckins) {
     checkinBySid.set(c.session_id, c);
   }
 
   const writesBySid = new Map<string, AttemptedWriteRecord[]>();
-  for (const w of writesRes.results ?? []) {
+  for (const w of allWrites) {
     const arr = writesBySid.get(w.session_id) ?? [];
     arr.push(w);
     writesBySid.set(w.session_id, arr);
@@ -1118,7 +1281,7 @@ export async function listDashboardSessions(env: Env): Promise<{
 
   const stateBySid = new Map<string, SetpointState>();
   const physicsBySid = new Map<string, SessionPhysicsState>();
-  for (const st of stateRes.results ?? []) {
+  for (const st of allStates) {
     try {
       const parsed = JSON.parse(st.setpoints);
       if (isSessionPhysicsState(parsed)) {
@@ -1132,7 +1295,6 @@ export async function listDashboardSessions(env: Env): Promise<{
     }
   }
 
-  const rawSessions = (sessionsRes.results ?? []).map(normalizeSessionRow);
   const views: DashboardSessionView[] = rawSessions.map((s) =>
     buildDashboardView(
       s,
@@ -1161,7 +1323,7 @@ export async function listDashboardSessions(env: Env): Promise<{
     secondsWasted += v.seconds_wasted ?? 0;
   }
 
-  return {
+  const payload: OpsSessionsPayload = {
     sessions: views,
     stats: {
       total_sessions: views.length,
@@ -1172,7 +1334,17 @@ export async function listDashboardSessions(env: Env): Promise<{
     quota,
     probe_rollups: probeRollups,
   };
+
+  cachedDashboard = {
+    db: env.DB,
+    fetched_at: nowMs,
+    payload,
+  };
+
+  return payload;
 }
+
+export const getOpsSessionsPayload = listDashboardSessions;
 
 export async function getDashboardSessionById(
   env: Env,
@@ -1190,6 +1362,28 @@ export async function getDashboardSessionById(
   );
 }
 
+function enumerateUtcDays(startMs: number, endMs: number, maxDays = 35): string[] {
+  if (!Number.isFinite(startMs) || !Number.isFinite(endMs)) return [];
+  const lo = Math.min(startMs, endMs);
+  const hi = Math.max(startMs, endMs);
+  const startDay = new Date(Date.UTC(
+    new Date(lo).getUTCFullYear(),
+    new Date(lo).getUTCMonth(),
+    new Date(lo).getUTCDate(),
+  ));
+  const endDay = new Date(Date.UTC(
+    new Date(hi).getUTCFullYear(),
+    new Date(hi).getUTCMonth(),
+    new Date(hi).getUTCDate(),
+  ));
+  const days: string[] = [];
+  const DAY_MS = 86_400_000;
+  for (let t = startDay.getTime(); t <= endDay.getTime() && days.length < maxDays; t += DAY_MS) {
+    days.push(new Date(t).toISOString().slice(0, 10));
+  }
+  return days;
+}
+
 export async function streamEvidenceJsonl(
   env: Env,
   sid: string,
@@ -1199,22 +1393,50 @@ export async function streamEvidenceJsonl(
   }
 
   const matchingKeys: string[] = [];
-  const needle = `/${sid}/`;
-  let cursor: string | undefined;
+  let datePrefixes: string[] = [];
 
-  do {
-    const listed = await env.R2.list({
-      prefix: 'forensics/',
-      cursor,
-      limit: 500,
-    });
-    for (const obj of listed.objects) {
-      if (obj.key.includes(needle)) {
-        matchingKeys.push(obj.key);
-      }
+  try {
+    const row = await env.DB
+      .prepare('SELECT first_seen, last_seen FROM sessions WHERE id = ? LIMIT 1')
+      .bind(sid)
+      .first<{ first_seen: number | null; last_seen: number | null }>();
+    if (row && typeof row.first_seen === 'number' && typeof row.last_seen === 'number') {
+      datePrefixes = enumerateUtcDays(row.first_seen, row.last_seen).map(
+        (day) => `forensics/${day}/${sid}/`,
+      );
     }
-    cursor = listed.truncated ? listed.cursor : undefined;
-  } while (cursor);
+  } catch {
+    // Fall back to full prefix scan if D1 lookup fails
+  }
+
+  if (datePrefixes.length > 0) {
+    for (const prefix of datePrefixes) {
+      let cursor: string | undefined;
+      do {
+        const listed = await env.R2.list({ prefix, cursor, limit: 500 });
+        for (const obj of listed.objects) {
+          matchingKeys.push(obj.key);
+        }
+        cursor = listed.truncated ? listed.cursor : undefined;
+      } while (cursor);
+    }
+  } else {
+    const needle = `/${sid}/`;
+    let cursor: string | undefined;
+    do {
+      const listed = await env.R2.list({
+        prefix: 'forensics/',
+        cursor,
+        limit: 500,
+      });
+      for (const obj of listed.objects) {
+        if (obj.key.includes(needle)) {
+          matchingKeys.push(obj.key);
+        }
+      }
+      cursor = listed.truncated ? listed.cursor : undefined;
+    } while (cursor);
+  }
 
   matchingKeys.sort();
   const encoder = new TextEncoder();
@@ -1278,8 +1500,11 @@ export async function checkAndIncrementAiCap(
   const bucket = new Date(nowMs).toISOString().slice(0, 13); // UTC hour: YYYY-MM-DDTHH
   const day = utcDay(nowMs);
 
+  const thresholds = resolveQuotaThresholds(env);
   let mode: QuotaStatus['mode'] =
-    cachedQuota && cachedQuota.day_utc === day ? computeQuotaMode(cachedQuota.rows_written) : 'normal';
+    cachedQuota && cachedQuota.day_utc === day
+      ? computeQuotaMode(cachedQuota.rows_written, thresholds)
+      : 'normal';
   if (env) {
     const q = await getQuotaStatus(env, nowMs);
     mode = q.mode;
@@ -1480,6 +1705,7 @@ export async function getSeededReplaySession(
 
 export async function resetDatabase(dbOrEnv: D1Database | Env): Promise<void> {
   const db = isEnvBinding(dbOrEnv) ? dbOrEnv.DB : dbOrEnv;
+  invalidateDashboardCache();
   // Never delete from quota_state so the D1 free-tier circuit breaker persists
   await db.batch([
     db.prepare('DELETE FROM events'),

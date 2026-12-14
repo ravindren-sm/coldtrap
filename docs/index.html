@@ -104,10 +104,10 @@
         </div>
         <div>
           <h1 class="text-xl sm:text-2xl font-bold tracking-tight text-slate-100">
-            ColdTrap v2.1 — Multi-Persona ICS Deception &amp; Architecture Guide
+            ColdTrap v2.2 — Multi-Persona ICS Deception &amp; Architecture Guide
           </h1>
           <p class="mt-1.5 text-sm text-slate-300 max-w-3xl leading-relaxed">
-            Instead of returning HTTP <span class="font-mono text-rose-300 bg-rose-500/10 border border-rose-500/30 px-1.5 py-0.5 rounded text-xs">403 Forbidden</span>—which immediately alerts autonomous agents to rotate IPs or change tactics—ColdTrap v2.1 deploys four vendor-neutral industrial control personas with closed-form physics, 3-tier quota-protected logging, MITRE ATT&amp;CK for ICS / ATLAS tagging, a zero-CPU drip-feed tarpit, and an opt-in <span class="font-mono text-sky-300">TLP:CLEAR</span> anonymized feed.
+            Instead of returning HTTP <span class="font-mono text-rose-300 bg-rose-500/10 border border-rose-500/30 px-1.5 py-0.5 rounded text-xs">403 Forbidden</span>—which immediately alerts autonomous agents to rotate IPs or change tactics—ColdTrap v2.2 deploys four vendor-neutral industrial control personas with closed-form physics, 3-tier configurable quota-protected logging, a Durable Object WebSocket Live Hub, Workers AI Tier-2 incident summaries, a <span class="font-mono text-sky-300">00:05 UTC</span> Cron Trigger for daily digests &amp; 30-day retention, MITRE ATT&amp;CK for ICS / ATLAS tagging, a zero-CPU drip-feed tarpit, and an opt-in <span class="font-mono text-sky-300">TLP:CLEAR</span> anonymized feed.
           </p>
         </div>
       </div>
@@ -176,7 +176,7 @@
       <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
         <div>
           <h2 class="text-sm font-mono uppercase tracking-wider text-sky-300 font-semibold">Interactive System Topology</h2>
-          <p class="text-xs text-slate-400 mt-0.5">Click any node in the diagram to inspect its role, architectural rationale, and Cloudflare Free-tier constraint.</p>
+          <p class="text-xs text-slate-400 mt-0.5">Click any node in the diagram to inspect its role, architectural rationale, and Cloudflare Workers Paid / Free-tier scaling design.</p>
         </div>
         <span class="font-mono text-[11px] text-slate-400 bg-soc-inset border border-soc-border px-2.5 py-1 rounded">
           Hot Path CPU: ~2.2ms &middot; Tarpit Sleep CPU: 0ms
@@ -435,7 +435,7 @@
     </section>
 
     <!-- Physics Engine, 3-Tier Circuit Breaker, Access & TLP:CLEAR Feed -->
-    <section aria-label="ColdTrap v2.1 Subsystems" class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+    <section aria-label="ColdTrap v2.2 Subsystems" class="grid grid-cols-1 lg:grid-cols-2 gap-4">
       <div class="bg-soc-panel border border-soc-border rounded-xl p-5 space-y-2.5 text-xs">
         <div class="flex items-center justify-between">
           <h2 class="text-sm font-mono uppercase tracking-wider text-sky-300 font-semibold">Stateless Closed-Form Physics &amp; Revert</h2>
@@ -451,13 +451,37 @@
 
       <div class="bg-soc-panel border border-soc-border rounded-xl p-5 space-y-2.5 text-xs">
         <div class="flex items-center justify-between">
-          <h2 class="text-sm font-mono uppercase tracking-wider text-sky-300 font-semibold">3-Tier Logging &amp; D1 Circuit Breaker</h2>
-          <span class="font-mono text-[11px] text-slate-400">70k / 90k thresholds</span>
+          <h2 class="text-sm font-mono uppercase tracking-wider text-sky-300 font-semibold">3-Tier Logging &amp; Configurable D1 Circuit Breaker</h2>
+          <span class="font-mono text-[11px] text-slate-400">700k/900k/1M Paid &middot; 70k/90k/100k Free</span>
         </div>
         <ul class="space-y-1.5 text-slate-300 leading-relaxed list-disc pl-4">
           <li><strong class="text-slate-100">Tier 0 (Commodity noise):</strong> <span class="font-mono text-slate-300">/.env</span>, <span class="font-mono text-slate-300">/.git*</span>, <span class="font-mono text-slate-300">/wp-*</span>, <span class="font-mono text-slate-300">/phpmyadmin</span>, 404s aggregate in isolate memory and flush via <span class="font-mono text-slate-300">probe_rollups</span> UPSERT (0 <span class="font-mono text-slate-300">events</span> rows, 0 R2, 0 KV writes).</li>
-          <li><strong class="text-slate-100">Tier 1 &amp; Tier 2:</strong> Browsing samples every 10th event; writes, logins, canaries, and flagged agents log full D1 rows + R2 JSONL forensics. <span class="font-mono text-slate-300">events</span> carries <strong>zero secondary indexes</strong>.</li>
-          <li><strong class="text-slate-100">Circuit Breaker (<span class="font-mono text-slate-300">quota_state</span>):</strong> At <span class="font-mono text-amber-300">&ge; 70,000</span> rows/day drops to Tier-2-only D1 writes; at <span class="font-mono text-rose-300">&ge; 90,000</span> halts all D1 writes and logs Tier 2 to R2-only until <span class="font-mono text-slate-300">00:00 UTC</span>.</li>
+          <li><strong class="text-slate-100">Tier 1 &amp; Tier 2:</strong> Browsing samples every 10th event; writes, logins, canaries, and flagged agents log full D1 rows + R2 JSONL forensics. Paid-tier D1 indexes (<span class="font-mono text-slate-300">idx_events_session_ts</span>, <span class="font-mono text-slate-300">idx_events_ts</span>) plus a 5s isolate cache eliminate full-table scans on <span class="font-mono text-slate-300">/api/sessions</span>.</li>
+          <li><strong class="text-slate-100">Configurable Circuit Breaker (<span class="font-mono text-slate-300">quota_state</span>):</strong> Controlled via <span class="font-mono text-slate-300">D1_TIER2_ONLY_THRESHOLD</span>, <span class="font-mono text-slate-300">D1_R2_ONLY_THRESHOLD</span>, and <span class="font-mono text-slate-300">D1_DAILY_LIMIT</span> (Paid: <span class="font-mono text-amber-300">700k</span> / <span class="font-mono text-rose-300">900k</span> / <span class="font-mono text-sky-300">1M</span>; Free fallback: <span class="font-mono text-slate-300">70k/90k/100k</span>), dynamically rendered in the Ops Dashboard quota gauge.</li>
+        </ul>
+      </div>
+
+      <div class="bg-soc-panel border border-soc-border rounded-xl p-5 space-y-2.5 text-xs">
+        <div class="flex items-center justify-between">
+          <h2 class="text-sm font-mono uppercase tracking-wider text-sky-300 font-semibold">Durable Object WebSocket Live Hub (v2.2)</h2>
+          <span class="font-mono text-[11px] text-emerald-300">GET /&lt;OPS_PATH&gt;/api/live</span>
+        </div>
+        <p class="text-slate-300 leading-relaxed">
+          <span class="font-mono text-sky-200">ColdTrapLiveHub</span> (<span class="font-mono text-slate-300">src/live_hub.ts</span>) uses the Cloudflare Durable Objects WebSocket Hibernation API (<span class="font-mono text-slate-300">ctx.acceptWebSocket</span>) behind Cloudflare Access to push real-time Tier 1/2 <span class="font-mono text-slate-300">hit</span> frames directly to connected SOC dashboards.
+        </p>
+        <p class="text-slate-400 leading-relaxed">
+          Idle dashboards show <span class="font-mono text-emerald-300">LIVE · WS</span> and consume <strong class="text-slate-200">0 D1 reads while idle</strong>, falling back gracefully to <span class="font-mono text-sky-300">LIVE · POLL</span> (5s polling) with exponential backoff reconnect if a socket closes.
+        </p>
+      </div>
+
+      <div class="bg-soc-panel border border-soc-border rounded-xl p-5 space-y-2.5 text-xs">
+        <div class="flex items-center justify-between">
+          <h2 class="text-sm font-mono uppercase tracking-wider text-sky-300 font-semibold">00:05 UTC Cron Trigger &amp; Workers AI Summaries (v2.2)</h2>
+          <span class="font-mono text-[11px] text-amber-300">src/cron.ts &middot; src/ai.ts</span>
+        </div>
+        <ul class="space-y-1.5 text-slate-300 leading-relaxed list-disc pl-4">
+          <li><strong class="text-slate-100">Daily Maintenance (<span class="font-mono text-slate-300">5 0 * * *</span>):</strong> Queries yesterday's UTC telemetry, archives an anonymized <span class="font-mono text-sky-300">TLP:CLEAR</span> JSONL snapshot to R2 (<span class="font-mono text-slate-300">feeds/YYYY-MM-DD.jsonl</span>), enforces <span class="font-mono text-slate-300">PRIVACY.md</span> 30-day retention by pruning expired <span class="font-mono text-slate-300">events</span>/<span class="font-mono text-slate-300">sessions</span>, and posts a daily digest to <span class="font-mono text-slate-300">ALERT_WEBHOOK_URL</span> (<span class="font-mono text-slate-300">ntfy.sh</span>).</li>
+          <li><strong class="text-slate-100">Tier-2 AI Incident Summaries:</strong> <span class="font-mono text-slate-300">summarizeTier2Session()</span> generates concise 1–2 sentence incident callouts (<span class="font-mono text-slate-300">sessions.ai_summary</span>) via Workers AI with a deterministic fallback, rendered on dashboard cards and pushed in <span class="font-mono text-slate-300">ntfy.sh</span> alerts.</li>
         </ul>
       </div>
 
@@ -467,7 +491,7 @@
           <span class="font-mono text-[11px] text-slate-400">src/access.ts &middot; src/scoring.ts</span>
         </div>
         <p class="text-slate-300 leading-relaxed">
-          All <span class="font-mono text-slate-300">/&lt;OPS_PATH&gt;/*</span> routes stay off CT-logged <span class="font-mono text-slate-300">custom_domain: true</span> hosts and enforce RS256 <span class="font-mono text-slate-300">Cf-Access-Jwt-Assertion</span> verification against cached JWKS + <span class="font-mono text-slate-300">ACCESS_AUD</span> whenever configured (failing closed on partial env).
+          All <span class="font-mono text-slate-300">/&lt;OPS_PATH&gt;/*</span> routes (including <span class="font-mono text-slate-300">/api/live</span> WebSocket upgrades) stay off CT-logged <span class="font-mono text-slate-300">custom_domain: true</span> hosts and enforce RS256 <span class="font-mono text-slate-300">Cf-Access-Jwt-Assertion</span> verification against cached JWKS + <span class="font-mono text-slate-300">ACCESS_AUD</span> whenever configured (failing closed on partial env).
         </p>
         <p class="text-slate-400 leading-relaxed">
           Sessions auto-tag MITRE ATT&amp;CK for ICS &amp; ATLAS techniques: <span class="font-mono text-amber-300">T0883</span>, <span class="font-mono text-amber-300">T0859</span>, <span class="font-mono text-amber-300">T0801</span>, <span class="font-mono text-amber-300">T0870</span>, <span class="font-mono text-amber-300">T0836</span>, <span class="font-mono text-amber-300">T0831</span>, <span class="font-mono text-amber-300">T0855</span>, <span class="font-mono text-amber-300">T0878</span>, and <span class="font-mono text-rose-300">AML.T0051.001</span>.
@@ -480,7 +504,7 @@
           <span class="font-mono text-[11px] text-slate-400">GET /&lt;OPS_PATH&gt;/api/feed</span>
         </div>
         <p class="text-slate-300 leading-relaxed">
-          Zero automatic upstream uploads. Operators can export on-demand <span class="font-mono text-sky-200">schema_version: "1.0"</span> JSONL containing hourly UTC buckets, <span class="font-mono text-slate-300">persona_sector</span>, anonymized <span class="font-mono text-slate-300">/24</span> or <span class="font-mono text-slate-300">/48</span> <span class="font-mono text-slate-300">network_prefix</span>, TLS profile, behavioral codes, and <span class="font-mono text-slate-300">attck_ics</span> arrays.
+          Zero automatic upstream uploads. Operators can export on-demand <span class="font-mono text-sky-200">schema_version: "1.0"</span> JSONL (or inspect daily R2 <span class="font-mono text-slate-300">feeds/YYYY-MM-DD.jsonl</span> snapshots) containing hourly UTC buckets, <span class="font-mono text-slate-300">persona_sector</span>, anonymized <span class="font-mono text-slate-300">/24</span> or <span class="font-mono text-slate-300">/48</span> <span class="font-mono text-slate-300">network_prefix</span>, TLS profile, behavioral codes, and <span class="font-mono text-slate-300">attck_ics</span> arrays.
         </p>
         <p class="text-slate-400 leading-relaxed">
           Never emits raw <span class="font-mono text-slate-300">/32</span>/<span class="font-mono text-slate-300">/128</span> IPs, <span class="font-mono text-slate-300">colo</span>, <span class="font-mono text-slate-300">city</span>, or raw passwords (only 12-char <span class="font-mono text-slate-300">payload_sha256_prefix</span>), and excludes verified <span class="font-mono text-slate-300">web-bot-auth</span> agents.
@@ -588,16 +612,16 @@
         },
         d1: {
           title: 'Cloudflare D1 SQLite (DB)',
-          tag: 'schema.sql · src/store.ts · 3-Tier Breaker',
-          what: 'Serverless relational store holding sessions (with persona, network_prefix, mitre_techniques), events, checkins, attempted_writes, session_state physics, probe_rollups, and quota_state.',
-          why: 'Batches Tier 1/Tier 2 writes via env.DB.batch() inside ctx.waitUntil() and aggregates Tier 0 noise into probe_rollups UPSERTs without touching events.',
-          constraint: 'Zero secondary indexes on events (INTEGER PRIMARY KEY AUTOINCREMENT only), 0 D1 writes on telemetry GETs, and automatic circuit breaker at 70k (Tier-2-only) and 90k (R2-only) daily rows.'
+          tag: 'schema.sql · src/store.ts · Configurable Breaker',
+          what: 'Serverless relational store holding sessions (with persona, network_prefix, mitre_techniques, ai_summary), events, checkins, attempted_writes, session_state physics, probe_rollups, and quota_state.',
+          why: 'Batches Tier 1/Tier 2 writes via env.DB.batch() inside ctx.waitUntil(), aggregates Tier 0 noise into probe_rollups UPSERTs, and uses indexed queries + a 5s isolate cache on /api/sessions.',
+          constraint: 'Configurable circuit breaker thresholds via Env (Paid: 700k Tier-2-only, 900k R2-only, 1M daily limit; Free fallback: 70k/90k/100k) plus automated 30-day retention pruning at 00:05 UTC.'
         },
         r2: {
           title: 'Cloudflare R2 Object Storage (R2)',
-          tag: 'coldtrap-evidence · decoys/ & forensics/',
-          what: 'Object storage holding 25 pre-generated, XSS-sanitized industrial HTML decoy fragments and immutable per-request forensic JSON logs.',
-          why: 'Pre-seeding fragments lets the tarpit assemble persona-consistent multi-page mazes without invoking an LLM, and serves as the zero-D1 fallback sink when quota hits >= 90k rows/day.',
+          tag: 'coldtrap-evidence · decoys/, forensics/, feeds/',
+          what: 'Object storage holding 25 pre-generated, XSS-sanitized industrial HTML decoy fragments, immutable per-request forensic JSON logs, and daily 00:05 UTC TLP:CLEAR feed snapshots (feeds/YYYY-MM-DD.jsonl).',
+          why: 'Pre-seeding fragments lets the tarpit assemble persona-consistent multi-page mazes without invoking an LLM, and serves as the zero-D1 fallback sink when the circuit breaker trips.',
           constraint: 'Zero live LLM on the hot path and never fall through unknown 404 paths to R2 reads—404s return deterministic in-memory persona templates.'
         },
         kv: {
@@ -605,20 +629,20 @@
           tag: 'Read-Only Decoy Metadata',
           what: 'Global low-latency key-value store holding the static decoy:manifest written once during setup.',
           why: 'Provides instant edge reads for shared decoy configuration and fragment counts across all PoPs.',
-          constraint: 'Zero per-request KV logging: Workers KV Free tier caps at 1,000 writes/day, so all mutable telemetry goes strictly to D1 and R2.'
+          constraint: 'Zero per-request KV logging: all mutable telemetry goes strictly to D1 and R2.'
         },
         ai: {
-          title: 'Workers AI (@cf/meta/llama-3.3-70b-instruct-fp8-fast)',
+          title: 'Workers AI (Llama 3.3 70B & Tier-2 Summaries)',
           tag: 'src/ai.ts · Off-Hot-Path Only',
-          what: 'Serverless LLM inference invoked strictly for parsing POST /agent-checkin claims and driving the red-team /api/agent-brain demo proxy.',
-          why: 'Structured json_schema extraction classifies self-identified agent intent and risk scores while powering the live rogue_agent.py demonstration.',
-          constraint: 'Never called on normal page loads or tarpit hits; strictly capped at 60 calls/hour in D1 with deterministic try/catch fallbacks.'
+          what: 'Serverless LLM inference invoked for parsing POST /agent-checkin claims, generating concise Tier-2 incident summaries (sessions.ai_summary), and driving the red-team /api/agent-brain demo proxy.',
+          why: 'Structured json_schema extraction classifies self-identified agent intent while summarizeTier2Session() gives SOC analysts 1–2 sentence incident callouts on dashboard cards and ntfy.sh alerts.',
+          constraint: 'Never called on normal page loads or tarpit hits; strictly rate-capped with deterministic try/catch fallbacks so it never throws.'
         },
         assets: {
-          title: 'Static Assets & Isolated SOC Dashboard',
-          tag: 'public/dash/ & public/guide/ · Cloudflare Access',
-          what: 'Serves the dark SOC Operations Dashboard and this Architecture Guide exclusively when accessed through the secret /<OPS_PATH>/ prefix, optionally protected by Cloudflare Access RS256 JWT verification.',
-          why: 'Explicit assets.run_worker_first route arrays avoid burning Worker invocations on static assets while blocking direct probes to /dash/ or /guide/, and keeping Ops off CT-logged custom_domain subdomains.',
+          title: 'Static Assets, Ops Dashboard & Durable Object Live Hub',
+          tag: 'public/dash/ · src/live_hub.ts · Cloudflare Access',
+          what: 'Serves the dark SOC Operations Dashboard and this Architecture Guide behind /<OPS_PATH>/ with Cloudflare Access RS256 JWT verification, paired with ColdTrapLiveHub (WebSocket Hibernation API) on /<OPS_PATH>/api/live.',
+          why: 'Durable Object WebSocket push delivers real-time Tier 1/2 hit frames (LIVE · WS) with 0 D1 reads while idle, falling back gracefully to 5s polling (LIVE · POLL) if a socket disconnects.',
           constraint: 'All untrusted telemetry fields in the dashboard are rendered with textContent only (never innerHTML) to block stored-XSS payloads.'
         }
       };

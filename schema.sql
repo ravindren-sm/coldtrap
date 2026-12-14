@@ -24,8 +24,11 @@ CREATE TABLE IF NOT EXISTS sessions (
   mitre_techniques TEXT DEFAULT '[]',
   tls_hello_len INTEGER,
   tls_ext_sha1 TEXT,
-  network_prefix TEXT
+  network_prefix TEXT,
+  ai_summary TEXT
 );
+
+CREATE INDEX IF NOT EXISTS idx_sessions_last_seen ON sessions(last_seen DESC);
 
 CREATE TABLE IF NOT EXISTS events (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -37,6 +40,9 @@ CREATE TABLE IF NOT EXISTS events (
   kind TEXT,
   detail TEXT
 );
+
+CREATE INDEX IF NOT EXISTS idx_events_session_ts ON events(session_id, ts DESC);
+CREATE INDEX IF NOT EXISTS idx_events_ts ON events(ts DESC);
 
 CREATE TABLE IF NOT EXISTS checkins (
   session_id TEXT PRIMARY KEY,

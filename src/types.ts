@@ -8,6 +8,7 @@ export interface Env {
   KV: KVNamespace;
   DB: D1Database;
   R2: R2Bucket;
+  LIVE_HUB?: DurableObjectNamespace;
   OPS_PATH: string;
   CANARY_SECRET: string;
   DEMO_KEY: string;
@@ -16,6 +17,9 @@ export interface Env {
   ACCESS_AUD?: string;
   REVERT_AFTER_MS?: string;
   ALERT_WEBHOOK_URL?: string;
+  D1_TIER2_ONLY_THRESHOLD?: string;
+  D1_R2_ONLY_THRESHOLD?: string;
+  D1_DAILY_LIMIT?: string;
 }
 
 export type Tier = 'human' | 'scraper' | 'llm_agent' | 'self_identified' | 'unknown';
@@ -67,6 +71,7 @@ export interface SessionRecord {
   tls_hello_len: number | null;
   tls_ext_sha1: string | null;
   network_prefix: string | null;
+  ai_summary?: string | null;
 }
 
 export interface EventRecord {
@@ -143,8 +148,11 @@ export interface QuotaStatus {
   day_utc: string;
   rows_written: number;
   mode: 'normal' | 'tier2_only' | 'r2_only';
-  warn_threshold: 70000;
-  hard_stop_threshold: 90000;
+  warn_threshold: number;
+  hard_stop_threshold: number;
+  tier2Threshold: number;
+  r2OnlyThreshold: number;
+  dailyLimit: number;
 }
 
 export interface ProbeRollupRow {

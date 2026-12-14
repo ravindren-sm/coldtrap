@@ -648,12 +648,15 @@ async function sendTier2Alert(env: Env, payload: PersistInteractionPayload): Pro
       `Network: ${session.network_prefix || 'unknown'} (AS${session.asn ?? 0} ${session.country || 'XX'})`,
       `Session: ${session.id}`,
     ].join('\n');
+    const opsPath = (env.OPS_PATH || 'ops-7f3k2q').replace(/^\/+|\/+$/g, '');
+    const clickUrl = `https://coldtrap.ravindsm.workers.dev/${opsPath}/?session=${encodeURIComponent(session.id)}`;
     await fetch(url, {
       method: 'POST',
       headers: {
         'Title': `ColdTrap Tier-2: ${session.persona} (${event.kind})`,
         'Priority': session.score >= 70 ? 'high' : 'default',
         'Tags': 'rotating_light,shield',
+        'Click': clickUrl,
       },
       body,
       signal: AbortSignal.timeout(2500),

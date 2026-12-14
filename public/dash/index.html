@@ -1408,6 +1408,7 @@
       function renderSessionCard(s) {
         var tierKey = TIER_LABELS[s.tier] ? s.tier : "unknown";
         var card = el("article", "session-card" + (isFlagged(s) ? " flagged" : ""));
+        card.id = "session-" + s.id;
 
         var header = el("div", "session-header");
         var idGroup = el("div", "session-id-group");
@@ -1702,6 +1703,13 @@
           frag.appendChild(renderSessionCard(filtered[i]));
         }
         els.sessionsContainer.appendChild(frag);
+        if (targetSessionId && !didScrollToTargetSession) {
+          var targetEl = document.getElementById("session-" + targetSessionId);
+          if (targetEl) {
+            didScrollToTargetSession = true;
+            targetEl.scrollIntoView({ behavior: "smooth", block: "center" });
+          }
+        }
       }
 
       function fetchSessions() {
@@ -1853,6 +1861,9 @@
         }
         render();
       });
+
+      var targetSessionId = new URLSearchParams(window.location.search).get("session");
+      var didScrollToTargetSession = false;
 
       var cardFlagged = document.getElementById("card-flagged");
       if (cardFlagged) {

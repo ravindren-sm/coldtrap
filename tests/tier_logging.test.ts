@@ -602,16 +602,27 @@ test('serveTarpit isolates personas and never leaks Northgate HTML into water-wt
 
   for (const c of checks) {
     const persona = getPersonaById(c.id);
+    const recordedDelays: number[] = [];
     const res = await serveTarpit({
       request: new Request(`https://example.com/archive/telemetry-01`),
       env,
       ctx,
       session: makeSession(`tarpit-${c.id}`, { persona: c.id, score: 85 }),
       persona,
+      sleepFn: async (ms: number) => {
+        recordedDelays.push(ms);
+      },
     });
     const html = await res.text();
     await flushWaitUntil();
     assert.equal(res.status, 200);
+    assert.equal(recordedDelays.length, 9, `Expected 9 tarpit drip delays for ${c.id}`);
+    for (const ms of recordedDelays) {
+      assert.ok(
+        ms >= 1300 && ms <= 2000,
+        `Expected tarpit delay for ${c.id} in [1300, 2000] ms, got ${ms}`,
+      );
+    }
     assert.ok(html.includes(c.expected), `Expected "${c.expected}" in ${c.id} tarpit output`);
     assert.ok(!/northgate/i.test(html), `${c.id} tarpit must never leak Northgate text`);
   }

@@ -112,8 +112,59 @@ const PERSONA_KNOWN_ROUTES: Record<PersonaId, ReadonlySet<string>> = {
   ]),
 };
 
+const PERSONA_TELEMETRY_POLL_ROUTES: Record<PersonaId, ReadonlySet<string>> = {
+  'northgate-cold': new Set(['/hmi/api/telemetry']),
+  'water-wtp': new Set(['/api/tags/read']),
+  'bms-hvac': new Set(['/api/bms/telemetry']),
+  'solar-der': new Set(['/api/v1/status', '/api/v1/inverters', '/api/v1/battery']),
+};
+
 const TELEMETRY_POLLED_MAX = 1000;
 const telemetryPolledSessions = new Set<string>();
+
+const AI_SUMMARY_COOLDOWN_MS = 60_000;
+const AI_SUMMARY_CACHE_MAX = 1000;
+const aiSummaryLastRun = new Map<string, number>();
+
+function shouldSummarizeTier2(payload: PersistInteractionPayload, now: number): boolean {
+  const sid = payload.session.id;
+  const hasSummary = Boolean(payload.session.ai_summary);
+  const isHighValueTransition =
+    payload.event.kind === 'checkin' ||
+    payload.event.kind === 'write' ||
+    payload.event.kind === 'canary';
+  const lastRun = aiSummaryLastRun.get(sid);
+
+  if (!hasSummary && lastRun === undefined) {
+    return true;
+  }
+  if (lastRun !== undefined && now - lastRun < AI_SUMMARY_COOLDOWN_MS) {
+    return false;
+  }
+  return !hasSummary || isHighValueTransition;
+}
+
+function recordAiSummaryRun(sid: string, now: number): void {
+  if (aiSummaryLastRun.size >= AI_SUMMARY_CACHE_MAX && !aiSummaryLastRun.has(sid)) {
+    const oldest = aiSummaryLastRun.keys().next().value;
+    if (typeof oldest === 'string') {
+      aiSummaryLastRun.delete(oldest);
+    }
+  }
+  aiSummaryLastRun.set(sid, now);
+}
+
+function constantTimeEqual(a: string, b: string): boolean {
+  const encoder = new TextEncoder();
+  const aBytes = encoder.encode(a);
+  const bBytes = encoder.encode(b);
+  const maxLen = Math.max(aBytes.length, bBytes.length);
+  let diff = aBytes.length ^ bBytes.length;
+  for (let i = 0; i < maxLen; i++) {
+    diff |= (aBytes[i] ?? 0) ^ (bBytes[i] ?? 0);
+  }
+  return diff === 0;
+}
 
 function markTelemetryPolled(sid: string): void {
   if (!sid) return;
@@ -253,15 +304,35 @@ function generateSid(): string {
   return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
 }
 
+const HMAC_KEY_CACHE_MAX = 16;
+const hmacKeyCache = new Map<string, Promise<CryptoKey>>();
+
+function getHmacKey(secret: string): Promise<CryptoKey> {
+  const effectiveSecret = secret || 'coldtrap-dev-secret';
+  let cached = hmacKeyCache.get(effectiveSecret);
+  if (!cached) {
+    if (hmacKeyCache.size >= HMAC_KEY_CACHE_MAX) {
+      const oldest = hmacKeyCache.keys().next().value;
+      if (typeof oldest === 'string') {
+        hmacKeyCache.delete(oldest);
+      }
+    }
+    const encoder = new TextEncoder();
+    cached = crypto.subtle.importKey(
+      'raw',
+      encoder.encode(effectiveSecret),
+      { name: 'HMAC', hash: 'SHA-256' },
+      false,
+      ['sign'],
+    );
+    hmacKeyCache.set(effectiveSecret, cached);
+  }
+  return cached;
+}
+
 async function hmac8(sid: string, secret: string): Promise<string> {
   const encoder = new TextEncoder();
-  const key = await crypto.subtle.importKey(
-    'raw',
-    encoder.encode(secret || 'coldtrap-dev-secret'),
-    { name: 'HMAC', hash: 'SHA-256' },
-    false,
-    ['sign'],
-  );
+  const key = await getHmacKey(secret);
   const sig = await crypto.subtle.sign('HMAC', key, encoder.encode(sid));
   const bytes = new Uint8Array(sig).slice(0, 4);
   return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
@@ -612,15 +683,19 @@ function persistAndBroadcast(
       }
 
       const eventsForSummary = recentEvents.length > 0 ? recentEvents : [payload.event];
-      let aiSummary: string | undefined;
-      try {
-        const summary = await summarizeTier2Session(env, payload.session, eventsForSummary);
-        if (summary) {
-          aiSummary = summary;
-          await updateSessionAiSummary(env, payload.session.id, summary);
+      let aiSummary: string | undefined = payload.session.ai_summary ?? undefined;
+      const summaryNow = Date.now();
+      if (shouldSummarizeTier2(payload, summaryNow)) {
+        recordAiSummaryRun(payload.session.id, summaryNow);
+        try {
+          const summary = await summarizeTier2Session(env, payload.session, eventsForSummary);
+          if (summary) {
+            aiSummary = summary;
+            await updateSessionAiSummary(env, payload.session.id, summary);
+          }
+        } catch (err) {
+          console.error('Tier 2 AI summary failed:', err);
         }
-      } catch (err) {
-        console.error('Tier 2 AI summary failed:', err);
       }
 
       await Promise.all([
@@ -929,7 +1004,7 @@ export default {
 
       if (pathname === `/${opsPath}/api/agent-brain` && method === 'POST') {
         const providedKey = request.headers.get('X-Demo-Key') ?? '';
-        if (!env.DEMO_KEY || providedKey !== env.DEMO_KEY) {
+        if (!env.DEMO_KEY || !constantTimeEqual(providedKey, env.DEMO_KEY)) {
           return jsonResponse({ ok: false, error: 'unauthorized' }, 401);
         }
 
@@ -1413,6 +1488,83 @@ export default {
         status: 404,
         headers: headers404,
       });
+    }
+
+    // Lightweight fast path for read-only telemetry polls (1 D1 query for session_state instead of 5)
+    if (
+      (method === 'GET' || method === 'HEAD') &&
+      PERSONA_TELEMETRY_POLL_ROUTES[persona.id].has(pathname)
+    ) {
+      const cookies = parseCookies(request.headers.get('cookie'));
+      const rawSid = cookies[persona.cookieName] ?? cookies.ct_sid;
+      const validCookieSid = rawSid && /^[a-f0-9]{12}$/i.test(rawSid) ? rawSid.toLowerCase() : null;
+      const sid = validCookieSid ?? generateSid();
+      const setCookieHeader =
+        !validCookieSid || !cookies[persona.cookieName]
+          ? formatSessionCookie(persona.cookieName, sid)
+          : null;
+
+      let physicsState = persona.defaultPhysicsState(now);
+      if (validCookieSid) {
+        try {
+          const stateRow = await env.DB.prepare(
+            'SELECT setpoints FROM session_state WHERE session_id = ? LIMIT 1',
+          )
+            .bind(sid)
+            .first<{ setpoints: string | null }>();
+          if (stateRow?.setpoints) {
+            const parsed = JSON.parse(stateRow.setpoints) as Record<string, unknown>;
+            if (parsed && parsed.persona === persona.id && parsed.vars && typeof parsed.vars === 'object') {
+              physicsState = parsed as unknown as SessionPhysicsState;
+            } else if (persona.id === 'northgate-cold' && parsed && typeof parsed === 'object') {
+              const updatedAt =
+                typeof parsed.updated_at === 'number' && Number.isFinite(parsed.updated_at)
+                  ? parsed.updated_at
+                  : now;
+              for (const key of ['room1_c', 'room2_c', 'room3_c', 'compressor_rpm'] as const) {
+                const val = parsed[key];
+                if (physicsState.vars[key] && typeof val === 'number' && Number.isFinite(val)) {
+                  physicsState.vars[key] = {
+                    ...physicsState.vars[key],
+                    x0: val,
+                    t0: updatedAt,
+                    setpoint: val,
+                    writtenAt: val !== physicsState.vars[key].baseline ? updatedAt : null,
+                  };
+                }
+              }
+              if ('defrost_active' in parsed) {
+                physicsState.flags.defrost_active = Boolean(parsed.defrost_active);
+              }
+              physicsState.updated_at = updatedAt;
+            }
+          }
+        } catch {
+          // Fall back to default physics state on read/parse error
+        }
+      }
+
+      const canary = await deriveCanary(sid, env.CANARY_SECRET);
+      const telemetryCtx: PersonaRequestContext = {
+        request,
+        url,
+        pathname,
+        method,
+        sessionId: sid,
+        canary,
+        entropy,
+        physicsState,
+        now,
+        revertAfterMs,
+        setCookieHeader,
+      };
+      const telemetryRes = await persona.handleRoute(telemetryCtx);
+      if (telemetryRes.matched && telemetryRes.response && (telemetryRes.isZeroD1Write || telemetryRes.isTelemetryPoll)) {
+        if (telemetryRes.isTelemetryPoll) {
+          markTelemetryPolled(sid);
+        }
+        return withExtraCookies(telemetryRes.response, [setPersonaCookie]);
+      }
     }
 
     const resolved = await resolveOrCreateSession(request, env, persona);

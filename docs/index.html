@@ -72,8 +72,14 @@
       transition: transform 0.15s ease, opacity 0.2s ease;
     }
 
-    .node-group:focus {
+    .node-group:focus:not(:focus-visible) {
       outline: none;
+    }
+
+    .node-group:focus-visible .node-ring {
+      opacity: 1;
+      stroke: #7dd3fc;
+      stroke-width: 3;
     }
 
     .node-group:hover .node-box {
@@ -92,9 +98,21 @@
     .pulse-dot.active {
       opacity: 1;
     }
+
+    @media (prefers-reduced-motion: reduce) {
+      .edge-active,
+      .edge-active-rev {
+        animation: none;
+      }
+
+      .pulse-dot {
+        display: none;
+      }
+    }
   </style>
 </head>
 <body class="min-h-screen antialiased selection:bg-sky-500/30">
+  <a href="#main-content" class="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-50 focus:px-4 focus:py-2 focus:rounded-lg focus:bg-sky-500 focus:text-slate-950 focus:font-semibold focus:text-sm focus:shadow-lg focus:outline-none focus:ring-2 focus:ring-sky-300">Skip to main content</a>
   <div class="max-w-7xl mx-auto px-4 sm:px-6 py-6 pb-14 space-y-6">
     <!-- Header -->
     <header class="bg-soc-panel border border-soc-border rounded-xl p-5 sm:p-6 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4 shadow-lg shadow-black/30">
@@ -112,16 +130,19 @@
         </div>
       </div>
       <div class="flex flex-wrap items-center gap-2.5 shrink-0" id="header-actions">
-        <a href="https://coldtrap.ravindsm.workers.dev/" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-sky-500/15 hover:bg-sky-500/25 border border-sky-400/50 text-sky-200 text-sm font-semibold transition">
+        <a href="https://coldtrap.ravindsm.workers.dev/" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-sky-500/15 hover:bg-sky-500/25 border border-sky-400/50 text-sky-200 text-sm font-semibold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400">
           <span>Live Decoy HMI</span>
           <span aria-hidden="true">&rarr;</span>
+          <span class="sr-only"> (opens in new tab)</span>
         </a>
-        <a href="https://github.com/ravindren-sm/coldtrap" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-soc-elevated hover:bg-[#18263d] border border-soc-strong hover:border-sky-400/60 text-slate-200 text-sm font-semibold transition">
+        <a href="https://github.com/ravindren-sm/coldtrap" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-soc-elevated hover:bg-[#18263d] border border-soc-strong hover:border-sky-400/60 text-slate-200 text-sm font-semibold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400">
           <span>GitHub Repo</span>
+          <span class="sr-only"> (opens in new tab)</span>
         </a>
       </div>
     </header>
 
+    <main id="main-content" class="space-y-6">
     <!-- 3-Act Scenario Toggle -->
     <section aria-label="3-Act Live Demo Scenarios" class="bg-soc-panel border border-soc-border rounded-xl p-5 space-y-4">
       <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
@@ -511,6 +532,7 @@
         </p>
       </div>
     </section>
+    </main>
   </div>
 
   <script>

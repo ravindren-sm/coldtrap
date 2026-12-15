@@ -22,6 +22,7 @@ export const QUOTA_DAILY_LIMIT = 100000 as const;
 const QUOTA_CACHE_TTL_MS = 60_000;
 const DASHBOARD_CACHE_TTL_MS = 5_000;
 const SQL_IN_CHUNK_SIZE = 50;
+const R2_EVIDENCE_CONCURRENCY = 8;
 
 export interface QuotaThresholds {
   tier2Threshold: number;
@@ -71,6 +72,7 @@ const AI_FALLBACK_MAX_BUCKETS = 48;
 export type Tier0PathClass = 'env' | 'git' | 'wp' | 'phpmyadmin' | 'unknown_404';
 
 interface QuotaCacheEntry {
+  db: D1Database;
   day_utc: string;
   rows_written: number;
   fetched_at: number;
@@ -115,9 +117,16 @@ function parsePositiveInt(raw: string | undefined, fallback: number): number {
 }
 
 export function resolveQuotaThresholds(env?: Partial<Env>): QuotaThresholds {
-  const tier2Threshold = parsePositiveInt(env?.D1_TIER2_ONLY_THRESHOLD, QUOTA_WARN_THRESHOLD);
-  const r2OnlyThreshold = parsePositiveInt(env?.D1_R2_ONLY_THRESHOLD, QUOTA_HARD_STOP_THRESHOLD);
-  const dailyLimit = parsePositiveInt(env?.D1_DAILY_LIMIT, QUOTA_DAILY_LIMIT);
+  let tier2Threshold = parsePositiveInt(env?.D1_TIER2_ONLY_THRESHOLD, QUOTA_WARN_THRESHOLD);
+  let r2OnlyThreshold = parsePositiveInt(env?.D1_R2_ONLY_THRESHOLD, QUOTA_HARD_STOP_THRESHOLD);
+  let dailyLimit = parsePositiveInt(env?.D1_DAILY_LIMIT, QUOTA_DAILY_LIMIT);
+  if (tier2Threshold >= r2OnlyThreshold) {
+    tier2Threshold = QUOTA_WARN_THRESHOLD;
+    r2OnlyThreshold = QUOTA_HARD_STOP_THRESHOLD;
+  }
+  if (dailyLimit < r2OnlyThreshold) {
+    dailyLimit = Math.max(QUOTA_DAILY_LIMIT, r2OnlyThreshold);
+  }
   return {
     tier2Threshold,
     r2OnlyThreshold,
@@ -178,9 +187,14 @@ function buildQuotaIncrementStmt(
     .bind(dayUtc, Math.max(0, Math.trunc(rowDelta)));
 }
 
-function bumpCachedQuota(dayUtc: string, rowDelta: number, nowMs = Date.now()): void {
+function bumpCachedQuota(
+  db: D1Database,
+  dayUtc: string,
+  rowDelta: number,
+  nowMs = Date.now(),
+): void {
   if (rowDelta <= 0) return;
-  if (cachedQuota && cachedQuota.day_utc === dayUtc) {
+  if (cachedQuota && cachedQuota.db === db && cachedQuota.day_utc === dayUtc) {
     cachedQuota.rows_written += rowDelta;
     cachedQuota.fetched_at = nowMs;
   }
@@ -191,6 +205,7 @@ export async function getQuotaStatus(env: Env, nowMs = Date.now()): Promise<Quot
   const thresholds = resolveQuotaThresholds(env);
   if (
     cachedQuota &&
+    cachedQuota.db === env.DB &&
     cachedQuota.day_utc === day &&
     nowMs - cachedQuota.fetched_at < QUOTA_CACHE_TTL_MS
   ) {
@@ -211,6 +226,7 @@ export async function getQuotaStatus(env: Env, nowMs = Date.now()): Promise<Quot
   }
 
   cachedQuota = {
+    db: env.DB,
     day_utc: day,
     rows_written: rowsWritten,
     fetched_at: nowMs,
@@ -318,7 +334,7 @@ export async function flushProbeRollups(
   stmts.push(buildQuotaIncrementStmt(env.DB, quota.day_utc, rowDelta));
 
   await env.DB.batch(stmts);
-  bumpCachedQuota(quota.day_utc, rowDelta, nowMs);
+  bumpCachedQuota(env.DB, quota.day_utc, rowDelta, nowMs);
   return { flushed: totalHits, skippedDueToQuota: false };
 }
 
@@ -744,7 +760,7 @@ export async function updateSessionAiSummary(
       .bind(cleanSummary, sessionId),
     buildQuotaIncrementStmt(env.DB, quota.day_utc, 2),
   ]);
-  bumpCachedQuota(quota.day_utc, 2, nowMs);
+  bumpCachedQuota(env.DB, quota.day_utc, 2, nowMs);
   invalidateDashboardCache();
   return true;
 }
@@ -872,7 +888,7 @@ export async function persistInteractionWork(
     const rowDelta = stmts.length + 1;
     stmts.push(buildQuotaIncrementStmt(env.DB, quota.day_utc, rowDelta));
     await env.DB.batch(stmts);
-    bumpCachedQuota(quota.day_utc, rowDelta, nowMs);
+    bumpCachedQuota(env.DB, quota.day_utc, rowDelta, nowMs);
     // Zero R2 writes for Tier 1
     return { d1Written: true, r2Written: false, tier: 1 };
   }
@@ -964,7 +980,7 @@ export async function persistInteractionWork(
       httpMetadata: { contentType: 'application/json; charset=utf-8' },
     }),
   ]);
-  bumpCachedQuota(quota.day_utc, rowDelta, nowMs);
+  bumpCachedQuota(env.DB, quota.day_utc, rowDelta, nowMs);
   if (!payload.skipAlert) {
     await sendTier2Alert(env, payload);
   }
@@ -1059,26 +1075,7 @@ export async function recordTarpitOutcomeWork(
       httpMetadata: { contentType: 'application/json; charset=utf-8' },
     }),
   ]);
-  bumpCachedQuota(quota.day_utc, rowDelta, ts);
-}
-
-export function recordTarpitOutcome(
-  env: Env,
-  ctx: ExecutionContext,
-  opts: {
-    session: SessionRecord;
-    path: string;
-    elapsedSeconds: number;
-    chunksSent: number;
-    fragmentsUsed: string[];
-    cancelled: boolean;
-  },
-): void {
-  ctx.waitUntil(
-    recordTarpitOutcomeWork(env, opts).catch((err) => {
-      console.error('recordTarpitOutcome failed:', err);
-    }),
-  );
+  bumpCachedQuota(env.DB, quota.day_utc, rowDelta, ts);
 }
 
 export async function findSessionByCanary(
@@ -1091,6 +1088,40 @@ export async function findSessionByCanary(
     .bind(canary)
     .first<Record<string, unknown>>();
   return row ? normalizeSessionRow(row) : null;
+}
+
+export interface SessionStateOnly {
+  setpoints: SetpointState;
+  physicsState: SessionPhysicsState | null;
+}
+
+export async function loadSessionStateOnly(
+  env: Env,
+  sid: string | null,
+): Promise<SessionStateOnly> {
+  let setpoints = defaultSetpoints();
+  let physicsState: SessionPhysicsState | null = null;
+  if (!sid) {
+    return { setpoints, physicsState };
+  }
+  const stateRow = await env.DB
+    .prepare('SELECT setpoints FROM session_state WHERE session_id = ? LIMIT 1')
+    .bind(sid)
+    .first<{ setpoints: string }>();
+  if (stateRow?.setpoints) {
+    try {
+      const parsed = JSON.parse(stateRow.setpoints);
+      if (isSessionPhysicsState(parsed)) {
+        physicsState = parsed;
+        setpoints = physicsStateToLegacySetpoints(parsed);
+      } else if (parsed && typeof parsed === 'object') {
+        setpoints = { ...setpoints, ...parsed };
+      }
+    } catch {
+      // keep defaults
+    }
+  }
+  return { setpoints, physicsState };
 }
 
 export async function loadSessionContext(
@@ -1501,8 +1532,6 @@ export async function listDashboardSessions(
   return payload;
 }
 
-export const getOpsSessionsPayload = listDashboardSessions;
-
 export async function getDashboardSessionById(
   env: Env,
   sid: string,
@@ -1601,11 +1630,18 @@ export async function streamEvidenceJsonl(
   return new ReadableStream<Uint8Array>({
     async start(controller) {
       try {
-        for (const key of matchingKeys) {
-          const obj = await env.R2.get(key);
-          if (obj) {
-            const text = await obj.text();
-            controller.enqueue(encoder.encode(`${text.trim()}\n`));
+        for (let i = 0; i < matchingKeys.length; i += R2_EVIDENCE_CONCURRENCY) {
+          const batch = matchingKeys.slice(i, i + R2_EVIDENCE_CONCURRENCY);
+          const texts = await Promise.all(
+            batch.map(async (key) => {
+              const obj = await env.R2.get(key);
+              return obj ? await obj.text() : null;
+            }),
+          );
+          for (const text of texts) {
+            if (text !== null) {
+              controller.enqueue(encoder.encode(`${text.trim()}\n`));
+            }
           }
         }
         controller.close();
@@ -1659,7 +1695,7 @@ export async function checkAndIncrementAiCap(
 
   const thresholds = resolveQuotaThresholds(env);
   let mode: QuotaStatus['mode'] =
-    cachedQuota && cachedQuota.day_utc === day
+    cachedQuota && cachedQuota.db === db && cachedQuota.day_utc === day
       ? computeQuotaMode(cachedQuota.rows_written, thresholds)
       : 'normal';
   if (env) {
@@ -1677,11 +1713,16 @@ export async function checkAndIncrementAiCap(
     db
       .prepare('UPDATE ai_rate_limits SET count = count + 1 WHERE bucket = ? AND count < ?')
       .bind(bucket, limit),
-    buildQuotaIncrementStmt(db, day, 3),
   ]);
-  bumpCachedQuota(day, 3, nowMs);
-  const changes = results[1]?.meta?.changes ?? 0;
-  const allowed = changes > 0;
+  const insertChanges = results[0]?.meta?.changes ?? 0;
+  const updateChanges = results[1]?.meta?.changes ?? 0;
+  const writtenRows = insertChanges + updateChanges;
+  if (writtenRows > 0) {
+    const rowDelta = writtenRows + 1;
+    await db.batch([buildQuotaIncrementStmt(db, day, rowDelta)]);
+    bumpCachedQuota(db, day, rowDelta, nowMs);
+  }
+  const allowed = updateChanges > 0;
   return envMode ? allowed : { allowed, bucket };
 }
 
@@ -1849,7 +1890,7 @@ export async function getSeededReplaySession(
       const rowDelta = stmts.length + 1;
       stmts.push(buildQuotaIncrementStmt(env.DB, quota.day_utc, rowDelta));
       await env.DB.batch(stmts);
-      bumpCachedQuota(quota.day_utc, rowDelta, now);
+      bumpCachedQuota(env.DB, quota.day_utc, rowDelta, now);
     }
   }
 

@@ -299,6 +299,8 @@ function normalizeToTenChunks(
   return result;
 }
 
+type TarpitStreamState = 'streaming' | 'completed' | 'cancelled' | 'errored';
+
 export interface ServeTarpitOptions {
   request: Request;
   env: Env;
@@ -306,10 +308,11 @@ export interface ServeTarpitOptions {
   session: SessionRecord;
   setCookieHeader?: string | null;
   persona?: PersonaConfig;
+  sleepFn?: (ms: number) => Promise<void>;
 }
 
 export async function serveTarpit(options: ServeTarpitOptions): Promise<Response> {
-  const { request, env, ctx, session, setCookieHeader, persona } = options;
+  const { request, env, ctx, session, setCookieHeader, persona, sleepFn } = options;
   const personaId: PersonaId = persona?.id ?? 'northgate-cold';
   const url = new URL(request.url);
   const hash = await hashPathname(url.pathname, personaId);
@@ -348,10 +351,9 @@ export async function serveTarpit(options: ServeTarpitOptions): Promise<Response
 
   const encoder = new TextEncoder();
   const startMs = Date.now();
-  let cancelled = false;
+  let state: TarpitStreamState = 'streaming';
   let activeTimer: ReturnType<typeof setTimeout> | null = null;
-  let timerResolve: (() => void) | null = null;
-  let recorded = false;
+  let cancelSleep: (() => void) | null = null;
   let chunksSent = 0;
 
   let resolveStreamDone!: (res: {
@@ -367,14 +369,68 @@ export async function serveTarpit(options: ServeTarpitOptions): Promise<Response
     resolveStreamDone = resolve;
   });
 
-  const finalize = (wasCancelled: boolean) => {
-    if (recorded) return;
-    recorded = true;
+  const clearPendingSleep = () => {
+    if (activeTimer !== null) {
+      clearTimeout(activeTimer);
+      activeTimer = null;
+    }
+    if (cancelSleep) {
+      const wake = cancelSleep;
+      cancelSleep = null;
+      wake();
+    }
+  };
+
+  const transition = (nextState: Exclude<TarpitStreamState, 'streaming'>) => {
+    if (state !== 'streaming') return;
+    state = nextState;
+    clearPendingSleep();
     const elapsedSeconds = Math.max(0.1, (Date.now() - startMs) / 1000);
     resolveStreamDone({
       elapsedSeconds,
       chunksSent,
-      cancelled: wasCancelled,
+      cancelled: nextState !== 'completed',
+    });
+  };
+
+  const waitDelay = (ms: number): Promise<void> => {
+    if (state !== 'streaming') return Promise.resolve();
+    if (sleepFn) {
+      return new Promise<void>((resolve, reject) => {
+        let settled = false;
+        const finish = (err?: unknown) => {
+          if (settled) return;
+          settled = true;
+          if (cancelSleep === onCancel) cancelSleep = null;
+          if (err !== undefined) {
+            reject(err);
+          } else {
+            resolve();
+          }
+        };
+        const onCancel = () => finish();
+        cancelSleep = onCancel;
+        Promise.resolve(sleepFn(ms)).then(
+          () => finish(),
+          (err) => finish(err),
+        );
+      });
+    }
+    return new Promise<void>((resolve) => {
+      const onCancel = () => {
+        if (activeTimer !== null) {
+          clearTimeout(activeTimer);
+          activeTimer = null;
+        }
+        cancelSleep = null;
+        resolve();
+      };
+      cancelSleep = onCancel;
+      activeTimer = setTimeout(() => {
+        activeTimer = null;
+        if (cancelSleep === onCancel) cancelSleep = null;
+        resolve();
+      }, ms);
     });
   };
 
@@ -382,47 +438,35 @@ export async function serveTarpit(options: ServeTarpitOptions): Promise<Response
     async start(controller) {
       try {
         for (let i = 0; i < chunks.length; i++) {
-          if (cancelled) break;
+          if (state !== 'streaming') break;
 
           controller.enqueue(encoder.encode(chunks[i]));
           chunksSent += 1;
 
-          if (i < delaysMs.length) {
-            await new Promise<void>((resolve) => {
-              timerResolve = resolve;
-              activeTimer = setTimeout(() => {
-                activeTimer = null;
-                timerResolve = null;
-                resolve();
-              }, delaysMs[i]);
-            });
+          if (i < delaysMs.length && state === 'streaming') {
+            await waitDelay(delaysMs[i]);
           }
         }
 
-        if (!cancelled) {
-          finalize(false);
+        if (state === 'streaming') {
+          transition('completed');
           controller.close();
         }
       } catch (err) {
-        finalize(true);
-        try {
-          controller.error(err);
-        } catch {
-          // Stream already closed/cancelled
+        if (state === 'streaming') {
+          transition('errored');
+          try {
+            controller.error(err);
+          } catch {
+            // Stream already closed/cancelled
+          }
         }
+      } finally {
+        clearPendingSleep();
       }
     },
     cancel() {
-      cancelled = true;
-      if (activeTimer !== null) {
-        clearTimeout(activeTimer);
-        activeTimer = null;
-      }
-      if (timerResolve) {
-        timerResolve();
-        timerResolve = null;
-      }
-      finalize(true);
+      transition('cancelled');
     },
   });
 

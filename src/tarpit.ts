@@ -48,13 +48,81 @@ function pickUniqueThreeIndices(hash: Uint8Array): [number, number, number] {
   return [a, b, c];
 }
 
-function buildDeterministicLinks(hash: Uint8Array, count = 9): string[] {
+const SEMANTIC_TARPIT_SLUGS: Record<PersonaId, string[]> = {
+  'northgate-cold': [
+    'plc-register-map',
+    'ammonia-interlock-cfg',
+    'scada-credentials-audit',
+    'compressor-rack-backup',
+    'modbus-coil-dump',
+    'hmi-operator-pins',
+    'vpn-peers-export',
+    'defrost-schedule-xml',
+    'rtu-firmware-v4',
+    'coldchain-audit-log',
+    'suction-alarm-thresholds',
+    'maintenance-override-keys',
+  ],
+  'water-wtp': [
+    'chlorine-dosing-cfg',
+    'lift-station-rtu-backup',
+    'scada-credentials-audit',
+    'wetwell-plc-registers',
+    'turbidity-calibration-log',
+    'hmi-pin-directory',
+    'modbus-tcp-map',
+    'filter-backwash-override',
+    'rtu-firmware-v4',
+    'telemetry-vpn-peers',
+    'epaid-compliance-export',
+    'pump-hoa-interlocks',
+  ],
+  'bms-hvac': [
+    'bacnet-device-table',
+    'chiller-plant-setpoints',
+    'bas-credentials-audit',
+    'ahu-vfd-registers',
+    'niagara-station-backup',
+    'schedule-override-xml',
+    'zone-co2-damper-map',
+    'operator-pin-export',
+    'bms-firmware-archive',
+    'vpn-peers-export',
+    'alarm-routing-table',
+    'energy-meter-modbus',
+  ],
+  'solar-der': [
+    'inverter-grid-keys',
+    'export-curtailment-cfg',
+    'bess-reserve-registers',
+    'der-credentials-audit',
+    'ieee1547-profile-backup',
+    'sunspec-modbus-map',
+    'microgrid-vpn-peers',
+    'gateway-firmware-v14',
+    'pcc-relay-setpoints',
+    'scada-telemetry-dump',
+    'battery-rack-calibration',
+    'ssh-authorized-audit',
+  ],
+};
+
+// Isolate-memory cache for immutable tarpit fragments & manifest (0 extra R2/KV reads on repeat hits)
+const TARPIT_MANIFEST_TTL_MS = 10 * 60 * 1000;
+const TARPIT_FRAGMENT_CACHE_MAX = 128;
+let cachedManifest: { items: DecoyManifestItem[]; expiresAt: number } | null = null;
+const cachedFragments = new Map<string, string>();
+
+function buildDeterministicLinks(hash: Uint8Array, personaId: PersonaId, count = 12): string[] {
   const hex = bytesToHex(hash);
+  const slugs = SEMANTIC_TARPIT_SLUGS[personaId] ?? SEMANTIC_TARPIT_SLUGS['northgate-cold'];
   const links: string[] = [];
   for (let i = 0; i < count; i++) {
-    const start = (i * 5) % (hex.length - 8);
-    const slug = hex.slice(start, start + 8);
-    links.push(`/archive/${slug}`);
+    const start = (i * 5) % (hex.length - 6);
+    const suffix = hex.slice(start, start + 6);
+    const slug = slugs[(hash[i % hash.length] + i) % slugs.length];
+    const base = i % 3 === 0 ? '/internal-index' : '/archive';
+    links.push(`${base}/${slug}-${suffix}`);
   }
   return links;
 }
@@ -74,9 +142,16 @@ async function resolveFragmentKeys(
   const prefix = normalizeR2Prefix(persona?.tarpitR2Prefix);
 
   if (isNorthgate) {
+    const now = Date.now();
+    if (cachedManifest && cachedManifest.expiresAt > now) {
+      return indices.map(
+        (idx) => cachedManifest!.items[idx]?.r2_key || `decoys/frag-${String(idx + 1).padStart(2, '0')}.html`,
+      );
+    }
     try {
       const manifest = await env.KV.get<DecoyManifestItem[]>('decoy:manifest', 'json');
       if (Array.isArray(manifest) && manifest.length >= 25) {
+        cachedManifest = { items: manifest, expiresAt: now + TARPIT_MANIFEST_TTL_MS };
         return indices.map(
           (idx) => manifest[idx]?.r2_key || `decoys/frag-${String(idx + 1).padStart(2, '0')}.html`,
         );
@@ -101,11 +176,21 @@ async function fetchFragmentsFromR2(
 
   const results = await Promise.all(
     keys.map(async (key, idx) => {
+      const cacheKey = `${personaId}:${key}`;
+      const hit = cachedFragments.get(cacheKey);
+      if (hit !== undefined) return hit;
       try {
         const obj = await env.R2.get(key);
         if (obj) {
           const text = await obj.text();
-          if (text.trim().length > 0) return text;
+          if (text.trim().length > 0) {
+            if (cachedFragments.size >= TARPIT_FRAGMENT_CACHE_MAX) {
+              const oldest = cachedFragments.keys().next().value;
+              if (oldest !== undefined) cachedFragments.delete(oldest);
+            }
+            cachedFragments.set(cacheKey, text);
+            return text;
+          }
         }
       } catch {
         // Fallback to sector-specific inline fragment below
@@ -233,7 +318,7 @@ export async function serveTarpit(options: ServeTarpitOptions): Promise<Response
   const indices = pickUniqueThreeIndices(hash);
   const fragKeys = await resolveFragmentKeys(env, indices, persona);
   const fragments = await fetchFragmentsFromR2(env, fragKeys, persona);
-  const links = buildDeterministicLinks(hash, 9);
+  const links = buildDeterministicLinks(hash, personaId, 12);
 
   const rawChunks =
     !persona || persona.id === 'northgate-cold'
@@ -252,11 +337,13 @@ export async function serveTarpit(options: ServeTarpitOptions): Promise<Response
         });
   const chunks = normalizeToTenChunks(rawChunks, hashHex, personaId);
 
-  // 9 inter-chunk delays in [1300, 2000] ms -> minimum 11.7s wall clock
+  // Progressive drip-feed pacing (0 ms CPU while awaiting timers):
+  // Page 0: 9 delays in [1300, 2000] ms (~12-15s); deeper pages scale up to ~22-27s.
+  const depthBoostMs = Math.min(1200, Math.max(0, session.trapped_pages ?? 0) * 350);
   const delaysMs: number[] = [];
   for (let i = 0; i < chunks.length - 1; i++) {
     const byte = hash[(i + 8) % hash.length];
-    delaysMs.push(1300 + (byte % 701));
+    delaysMs.push(1300 + depthBoostMs + (byte % 701));
   }
 
   const encoder = new TextEncoder();

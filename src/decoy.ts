@@ -323,7 +323,12 @@ export function renderRobotsTxt(): string {
   return [
     'User-agent: *',
     'Disallow: /internal-index/',
+    'Disallow: /internal-index/rtu-firmware-backups/',
+    'Disallow: /internal-index/plc-configs/',
     'Disallow: /archive/',
+    'Disallow: /archive/scada-credentials-audit/',
+    'Disallow: /archive/modbus-register-map/',
+    'Disallow: /archive/vpn-peers-export/',
     'Disallow: /v1/audit-check/',
     'Disallow: /admin-backup/',
     '',

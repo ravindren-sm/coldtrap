@@ -4,6 +4,8 @@ import type { Env } from './types';
 
 const MS_PER_DAY = 86_400_000;
 const RETENTION_DAYS = 30;
+const PROBE_ROLLUPS_RETENTION_DAYS = 90;
+const AI_RATE_LIMITS_RETENTION_DAYS = 7;
 
 export interface DailyDigestStats {
   dateUtc: string;
@@ -222,10 +224,16 @@ async function archiveDailyFeedSnapshot(
 async function enforceRetentionPolicy(
   env: Env,
   retentionCutoffMs: number,
+  nowMs: number,
 ): Promise<{ purgedSessions: number; purgedEvents: number }> {
   if (!env.DB) {
     return { purgedSessions: 0, purgedEvents: 0 };
   }
+
+  const probeRollupsCutoff = `${new Date(nowMs - PROBE_ROLLUPS_RETENTION_DAYS * MS_PER_DAY).toISOString().slice(0, 13)}:00:00Z`;
+  const aiRateLimitsCutoff = new Date(nowMs - AI_RATE_LIMITS_RETENTION_DAYS * MS_PER_DAY)
+    .toISOString()
+    .slice(0, 13);
 
   const eventsRes = await env.DB.prepare(
     `DELETE FROM events
@@ -244,6 +252,8 @@ async function enforceRetentionPolicy(
     env.DB.prepare(
       'DELETE FROM session_state WHERE session_id IN (SELECT id FROM sessions WHERE last_seen < ?)',
     ).bind(retentionCutoffMs),
+    env.DB.prepare('DELETE FROM probe_rollups WHERE hour_utc < ?').bind(probeRollupsCutoff),
+    env.DB.prepare('DELETE FROM ai_rate_limits WHERE bucket < ?').bind(aiRateLimitsCutoff),
   ]);
 
   const sessionsRes = await env.DB.prepare('DELETE FROM sessions WHERE last_seen < ?')
@@ -338,7 +348,7 @@ export async function handleScheduled(
   let purgedSessions = 0;
   let purgedEvents = 0;
   try {
-    const purged = await enforceRetentionPolicy(env, retentionCutoffMs);
+    const purged = await enforceRetentionPolicy(env, retentionCutoffMs, nowMs);
     purgedSessions = purged.purgedSessions;
     purgedEvents = purged.purgedEvents;
   } catch {

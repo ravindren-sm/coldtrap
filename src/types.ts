@@ -17,6 +17,7 @@ export interface Env {
   ACCESS_AUD?: string;
   REVERT_AFTER_MS?: string;
   ALERT_WEBHOOK_URL?: string;
+  ANALYTICS?: AnalyticsEngineDataset;
   D1_TIER2_ONLY_THRESHOLD?: string;
   D1_R2_ONLY_THRESHOLD?: string;
   D1_DAILY_LIMIT?: string;

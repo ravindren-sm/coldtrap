@@ -64,6 +64,12 @@
       "bucket_name": "coldtrap-evidence"
     }
   ],
+  "analytics_engine_datasets": [
+    {
+      "binding": "ANALYTICS",
+      "dataset": "coldtrap_telemetry"
+    }
+  ],
   "durable_objects": {
     "bindings": [
       {

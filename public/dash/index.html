@@ -1571,7 +1571,20 @@
 
         var metaPills = el("div", "meta-pills");
         var asnText = s.asn ? ("AS" + s.asn + (s.as_org ? " " + s.as_org : "")) : (s.as_org || "AS unknown");
-        metaPills.appendChild(el("span", "edge-pill", asnText));
+        if (s.asn) {
+          var asnLink = document.createElement("a");
+          asnLink.className = "edge-pill";
+          asnLink.href = "https://radar.cloudflare.com/as" + encodeURIComponent(String(s.asn));
+          asnLink.target = "_blank";
+          asnLink.rel = "noopener noreferrer";
+          asnLink.title = "Inspect AS" + String(s.asn) + " on Cloudflare Radar";
+          asnLink.style.textDecoration = "none";
+          asnLink.style.color = "inherit";
+          asnLink.textContent = asnText + " ↗";
+          metaPills.appendChild(asnLink);
+        } else {
+          metaPills.appendChild(el("span", "edge-pill", asnText));
+        }
         if (s.network_prefix) {
           metaPills.appendChild(el("span", "edge-pill", "Prefix: " + s.network_prefix));
         }

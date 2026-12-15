@@ -769,12 +769,41 @@ export async function sendTier2Alert(
   }
 }
 
+function writeAnalyticsPoint(env: Env, payload: PersistInteractionPayload, tier: 1 | 2): void {
+  if (!env.ANALYTICS || typeof env.ANALYTICS.writeDataPoint !== 'function') return;
+  try {
+    const { session, event } = payload;
+    env.ANALYTICS.writeDataPoint({
+      blobs: [
+        session.persona || 'northgate-cold',
+        session.tier || 'unknown',
+        event.kind || 'page',
+        event.path || '/',
+        session.country || 'XX',
+        session.mitre_techniques.join(','),
+        session.tls_fp || '',
+        `tier${tier}`,
+      ],
+      doubles: [
+        Number(session.score || 0),
+        Number(session.client_tcp_rtt || 0),
+        Number(session.tls_hello_len || 0),
+        1,
+      ],
+      indexes: [String(session.asn ?? 0)],
+    });
+  } catch {
+    // Best-effort analytics; never fail telemetry persistence
+  }
+}
+
 export async function persistInteractionWork(
   env: Env,
   payload: PersistInteractionPayload,
   nowMs = Date.now(),
 ): Promise<{ d1Written: boolean; r2Written: boolean; tier: 1 | 2 }> {
   const tier = resolveLogTier(payload);
+  writeAnalyticsPoint(env, payload, tier);
   const quota = await getQuotaStatus(env, nowMs);
 
   // Hard stop (>= 90,000): 0 D1 writes across all paths; Tier 2 writes R2-only

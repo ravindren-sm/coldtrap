@@ -1020,6 +1020,233 @@
       background: rgba(56, 189, 248, 0.18);
       border-color: var(--accent-cyan);
     }
+
+    .intel-trends-details {
+      margin-bottom: 16px;
+      background: var(--bg-panel);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+    }
+
+    .intel-trends-details > summary {
+      padding: 12px 16px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      list-style: none;
+    }
+
+    .intel-trends-details > summary::-webkit-details-marker {
+      display: none;
+    }
+
+    .intel-summary-left {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 12px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.7px;
+      color: var(--text-primary);
+    }
+
+    .intel-summary-caret {
+      display: inline-block;
+      color: var(--accent-cyan);
+      font-family: var(--font-mono);
+      transition: transform 0.15s ease;
+    }
+
+    .intel-trends-details[open] .intel-summary-caret {
+      transform: rotate(90deg);
+    }
+
+    .intel-summary-meta {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      color: var(--text-secondary);
+      text-transform: none;
+      letter-spacing: 0;
+      font-weight: 500;
+    }
+
+    .intel-trends-grid {
+      display: grid;
+      grid-template-columns: 1.4fr 1fr;
+      gap: 12px;
+      padding: 0 14px 14px;
+    }
+
+    @media (max-width: 960px) {
+      .intel-trends-grid {
+        grid-template-columns: 1fr;
+      }
+    }
+
+    .intel-subpanel {
+      background: var(--bg-inset);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 12px 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      min-width: 0;
+    }
+
+    .intel-table-wrap {
+      width: 100%;
+      overflow-x: auto;
+    }
+
+    .intel-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+    }
+
+    .intel-table th {
+      text-align: left;
+      font-size: 10.5px;
+      text-transform: uppercase;
+      letter-spacing: 0.5px;
+      color: var(--text-muted);
+      padding: 6px 8px;
+      border-bottom: 1px solid var(--border);
+      white-space: nowrap;
+    }
+
+    .intel-table td {
+      padding: 7px 8px;
+      border-bottom: 1px solid rgba(30, 44, 66, 0.55);
+      color: var(--text-secondary);
+      vertical-align: middle;
+    }
+
+    .intel-table tr:last-child td {
+      border-bottom: none;
+    }
+
+    .intel-table tr.cluster-row-multi {
+      background: rgba(249, 115, 22, 0.07);
+    }
+
+    .cluster-fp {
+      color: var(--accent-cyan);
+      font-weight: 600;
+      white-space: nowrap;
+    }
+
+    .cluster-multi-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 2px 7px;
+      border-radius: 999px;
+      font-size: 10.5px;
+      font-weight: 700;
+      background: rgba(249, 115, 22, 0.18);
+      border: 1px solid rgba(249, 115, 22, 0.55);
+      color: #fdba74;
+      white-space: nowrap;
+    }
+
+    .cluster-single-asn {
+      color: var(--text-muted);
+    }
+
+    .asn-bars-list {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .asn-bar-item {
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+    }
+
+    .asn-bar-header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+    }
+
+    .asn-radar-link {
+      color: var(--text-primary);
+      text-decoration: none;
+      font-weight: 600;
+      min-width: 0;
+      overflow-wrap: anywhere;
+    }
+
+    .asn-radar-link:hover {
+      color: var(--accent-cyan);
+      text-decoration: underline;
+    }
+
+    .asn-bar-metrics {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      white-space: nowrap;
+      color: var(--text-secondary);
+    }
+
+    .asn-score-badge {
+      font-size: 10.5px;
+      font-weight: 700;
+      padding: 1px 6px;
+      border-radius: 5px;
+      border: 1px solid var(--border-strong);
+      background: var(--bg-panel);
+      color: var(--text-secondary);
+    }
+
+    .asn-score-badge.score-high {
+      background: rgba(244, 63, 94, 0.16);
+      border-color: rgba(244, 63, 94, 0.5);
+      color: #fda4af;
+    }
+
+    .asn-score-badge.score-med {
+      background: rgba(249, 115, 22, 0.16);
+      border-color: rgba(249, 115, 22, 0.5);
+      color: #fdba74;
+    }
+
+    .asn-bar-track {
+      height: 8px;
+      border-radius: 999px;
+      background: var(--bg-panel);
+      border: 1px solid var(--border);
+      overflow: hidden;
+    }
+
+    .asn-bar-fill {
+      height: 100%;
+      width: 0%;
+      border-radius: 999px;
+      background: linear-gradient(90deg, #0ea5e9, #38bdf8);
+      transition: width 0.25s ease;
+    }
+
+    .asn-bar-fill.score-high {
+      background: linear-gradient(90deg, #f97316, #f43f5e);
+    }
+
+    .asn-bar-fill.score-med {
+      background: linear-gradient(90deg, #eab308, #f97316);
+    }
   </style>
 </head>
 <body>
@@ -1035,6 +1262,7 @@
       <div class="controls">
         <a href="guide/" class="btn" style="text-decoration:none">Architecture Guide</a>
         <a href="api/feed" download="coldtrap-tlp-clear-feed.jsonl" class="btn" id="btn-download-feed" style="text-decoration:none">Download Anonymized Feed (JSONL)</a>
+        <a href="api/stix" download="coldtrap-stix-bundle.json" class="btn" id="btn-download-stix" style="text-decoration:none">Download STIX 2.1 Bundle</a>
         <button type="button" class="btn" id="btn-refresh">Refresh</button>
         <label class="toggle-label">
           <input type="checkbox" id="toggle-autopoll" checked>
@@ -1111,6 +1339,33 @@
         </details>
       </div>
     </section>
+
+    <details class="section-details intel-trends-details" id="intel-trends-details">
+      <summary id="intel-trends-summary">
+        <span class="intel-summary-left">
+          <span class="intel-summary-caret">&#9656;</span>
+          <span>TLS Fingerprint Clusters &amp; Top ASN Trends</span>
+        </span>
+        <span class="intel-summary-meta" id="intel-trends-summary-meta">0 TLS clusters &middot; 0 top ASNs</span>
+      </summary>
+      <div class="intel-trends-grid">
+        <section class="intel-subpanel" id="tls-clusters-panel" aria-label="TLS Fingerprint Clusters">
+          <div class="ops-panel-header">
+            <span class="ops-panel-title">TLS Fingerprint Clusters</span>
+            <span class="footer-meta" id="tls-clusters-meta">Grouped by tls_fp + ClientHello len</span>
+          </div>
+          <div class="intel-table-wrap" id="tls-clusters-list"></div>
+        </section>
+
+        <section class="intel-subpanel" id="top-asns-panel" aria-label="Top Scanner ASNs">
+          <div class="ops-panel-header">
+            <span class="ops-panel-title">Top Scanner ASNs</span>
+            <span class="footer-meta" id="top-asns-meta">Cloudflare Radar links</span>
+          </div>
+          <div class="asn-bars-list" id="top-asns-list"></div>
+        </section>
+      </div>
+    </details>
 
     <div class="filter-bar">
       <div class="filter-groups">
@@ -1343,6 +1598,8 @@
         liveStats: null,
         quota: null,
         probeRollups: null,
+        tlsClusters: [],
+        topAsns: [],
         filter: "all",
         personaFilter: "all",
         pollTimer: null,
@@ -1382,6 +1639,11 @@
         statProbeRollups: document.getElementById("stat-probe-rollups"),
         probeRollupsSummary: document.getElementById("probe-rollups-summary"),
         probeRollupsList: document.getElementById("probe-rollups-list"),
+        intelTrendsSummaryMeta: document.getElementById("intel-trends-summary-meta"),
+        tlsClustersMeta: document.getElementById("tls-clusters-meta"),
+        tlsClustersList: document.getElementById("tls-clusters-list"),
+        topAsnsMeta: document.getElementById("top-asns-meta"),
+        topAsnsList: document.getElementById("top-asns-list"),
         filterPills: document.getElementById("filter-pills"),
         personaFilterPills: document.getElementById("persona-filter-pills"),
         lastUpdated: document.getElementById("last-updated"),
@@ -1838,6 +2100,181 @@
         els.probeRollupsList.appendChild(rFrag);
       }
 
+      function shortenTlsFp(fp) {
+        var str = String(fp || "").trim();
+        if (!str) return "none";
+        if (str.length <= 16) return str;
+        return str.slice(0, 10) + "…" + str.slice(-4);
+      }
+
+      function scoreSeverityClass(score) {
+        var n = Number(score) || 0;
+        if (n >= 70) return " score-high";
+        if (n >= 40) return " score-med";
+        return "";
+      }
+
+      function renderIntelTrends() {
+        var clusters = Array.isArray(state.tlsClusters) ? state.tlsClusters : [];
+        var topAsns = Array.isArray(state.topAsns) ? state.topAsns : [];
+
+        var multiAsnCount = 0;
+        for (var mc = 0; mc < clusters.length; mc++) {
+          if (clusters[mc] && Number(clusters[mc].distinct_asns) > 1) {
+            multiAsnCount += 1;
+          }
+        }
+
+        if (els.intelTrendsSummaryMeta) {
+          var metaText = clusters.length + " TLS " + (clusters.length === 1 ? "cluster" : "clusters") + " · " + topAsns.length + " top " + (topAsns.length === 1 ? "ASN" : "ASNs");
+          if (multiAsnCount > 0) {
+            metaText += " · " + multiAsnCount + " multi-ASN";
+          }
+          els.intelTrendsSummaryMeta.textContent = metaText;
+        }
+
+        if (els.tlsClustersMeta) {
+          els.tlsClustersMeta.textContent = multiAsnCount > 0
+            ? (multiAsnCount + " rotating multi-ASN " + (multiAsnCount === 1 ? "cluster" : "clusters") + " detected")
+            : "Grouped by tls_fp + ClientHello len";
+        }
+
+        if (els.tlsClustersList) {
+          els.tlsClustersList.textContent = "";
+          if (clusters.length === 0) {
+            els.tlsClustersList.appendChild(el("div", "ev-detail", "No TLS fingerprint clusters recorded yet."));
+          } else {
+            var table = el("table", "intel-table");
+            var thead = document.createElement("thead");
+            var headRow = document.createElement("tr");
+            var headers = ["TLS FP", "Hello Len", "Sessions", "ASNs", "Countries", "Personas", "Max Score"];
+            for (var h = 0; h < headers.length; h++) {
+              headRow.appendChild(el("th", "", headers[h]));
+            }
+            thead.appendChild(headRow);
+            table.appendChild(thead);
+
+            var tbody = document.createElement("tbody");
+            for (var c = 0; c < clusters.length; c++) {
+              var cl = clusters[c] || {};
+              var distinctAsns = Number(cl.distinct_asns) || 0;
+              var isMultiAsn = distinctAsns > 1;
+              var tr = el("tr", isMultiAsn ? "cluster-row-multi" : "");
+
+              var fpFull = String(cl.tls_fp || "none");
+              var tdFp = document.createElement("td");
+              var fpSpan = el("span", "cluster-fp", shortenTlsFp(fpFull));
+              fpSpan.title = fpFull;
+              tdFp.appendChild(fpSpan);
+              tr.appendChild(tdFp);
+
+              var helloLen = cl.tls_hello_len;
+              var helloText = (helloLen !== null && helloLen !== undefined && Number(helloLen) > 0)
+                ? (String(Number(helloLen)) + " B")
+                : "--";
+              tr.appendChild(el("td", "", helloText));
+
+              tr.appendChild(el("td", "", String(Number(cl.sessions) || 0)));
+
+              var tdAsn = document.createElement("td");
+              var asnList = Array.isArray(cl.asns) ? cl.asns : [];
+              var asnTitle = asnList.length > 0
+                ? asnList.map(function (a) { return "AS" + String(a); }).join(", ")
+                : "No ASN data";
+              if (isMultiAsn) {
+                var multiBadge = el("span", "cluster-multi-badge", String(distinctAsns) + " ASNs · Multi-ASN");
+                multiBadge.title = "Rotating proxy / multi-ASN cluster: " + asnTitle;
+                tdAsn.appendChild(multiBadge);
+              } else {
+                var singleSpan = el("span", "cluster-single-asn", String(distinctAsns));
+                singleSpan.title = asnTitle;
+                tdAsn.appendChild(singleSpan);
+              }
+              tr.appendChild(tdAsn);
+
+              var countriesArr = Array.isArray(cl.countries) ? cl.countries.filter(Boolean) : [];
+              tr.appendChild(el("td", "", countriesArr.length > 0 ? countriesArr.join(", ") : "--"));
+
+              var personasArr = Array.isArray(cl.personas) ? cl.personas.filter(Boolean) : [];
+              var personaNames = personasArr.map(function (p) {
+                return PERSONA_LABELS[p] ? PERSONA_LABELS[p] : String(p);
+              });
+              tr.appendChild(el("td", "", personaNames.length > 0 ? personaNames.join(", ") : "--"));
+
+              var maxScore = Number(cl.max_score) || 0;
+              var tdScore = document.createElement("td");
+              tdScore.appendChild(el("span", "asn-score-badge" + scoreSeverityClass(maxScore), String(maxScore) + "/100"));
+              tr.appendChild(tdScore);
+
+              tbody.appendChild(tr);
+            }
+            table.appendChild(tbody);
+            els.tlsClustersList.appendChild(table);
+          }
+        }
+
+        if (els.topAsnsMeta) {
+          els.topAsnsMeta.textContent = topAsns.length > 0
+            ? ("Top " + topAsns.length + " scanner " + (topAsns.length === 1 ? "ASN" : "ASNs") + " · Cloudflare Radar")
+            : "Cloudflare Radar links";
+        }
+
+        if (els.topAsnsList) {
+          els.topAsnsList.textContent = "";
+          if (topAsns.length === 0) {
+            els.topAsnsList.appendChild(el("div", "ev-detail", "No scanner ASN trends recorded yet."));
+          } else {
+            var maxSessions = 1;
+            for (var m = 0; m < topAsns.length; m++) {
+              var sessCount = Number(topAsns[m] && topAsns[m].sessions) || 0;
+              if (sessCount > maxSessions) maxSessions = sessCount;
+            }
+            var aFrag = document.createDocumentFragment();
+            for (var a = 0; a < topAsns.length; a++) {
+              var item = topAsns[a] || {};
+              var asnNum = Number(item.asn) || 0;
+              var sessionsNum = Number(item.sessions) || 0;
+              var itemMaxScore = Number(item.max_score) || 0;
+              var widthPct = Math.max(4, Math.min(100, Math.round((sessionsNum / maxSessions) * 100)));
+
+              var barItem = el("div", "asn-bar-item");
+              var barHeader = el("div", "asn-bar-header");
+
+              var labelParts = ["AS" + String(asnNum)];
+              if (item.as_org) labelParts.push(String(item.as_org));
+              if (item.country) labelParts.push("(" + String(item.country) + ")");
+              var labelText = labelParts.join(" ");
+
+              if (asnNum > 0) {
+                var radarLink = el("a", "asn-radar-link", labelText + " ↗");
+                radarLink.href = "https://radar.cloudflare.com/as" + encodeURIComponent(String(asnNum));
+                radarLink.target = "_blank";
+                radarLink.rel = "noopener noreferrer";
+                radarLink.title = "Inspect AS" + String(asnNum) + " on Cloudflare Radar";
+                barHeader.appendChild(radarLink);
+              } else {
+                barHeader.appendChild(el("span", "asn-radar-link", labelText));
+              }
+
+              var metricsWrap = el("span", "asn-bar-metrics");
+              metricsWrap.appendChild(el("span", "", String(sessionsNum) + (sessionsNum === 1 ? " session" : " sessions")));
+              metricsWrap.appendChild(el("span", "asn-score-badge" + scoreSeverityClass(itemMaxScore), "Max " + String(itemMaxScore)));
+              barHeader.appendChild(metricsWrap);
+
+              var track = el("div", "asn-bar-track");
+              var fill = el("div", "asn-bar-fill" + scoreSeverityClass(itemMaxScore));
+              fill.style.width = widthPct + "%";
+              track.appendChild(fill);
+
+              barItem.appendChild(barHeader);
+              barItem.appendChild(track);
+              aFrag.appendChild(barItem);
+            }
+            els.topAsnsList.appendChild(aFrag);
+          }
+        }
+      }
+
       function updateFilterPillCounts(sessions) {
         var tierCounts = {
           all: sessions.length,
@@ -1901,6 +2338,7 @@
 
       function render() {
         renderQuotaAndRollups();
+        renderIntelTrends();
 
         var sessions = mergedSessions();
         var stats = computeStats(sessions);
@@ -1978,6 +2416,8 @@
             state.liveStats = data.stats || null;
             state.quota = data.quota || null;
             state.probeRollups = data.probe_rollups || null;
+            state.tlsClusters = Array.isArray(data.tls_clusters) ? data.tls_clusters : [];
+            state.topAsns = Array.isArray(data.top_asns) ? data.top_asns : [];
             if (state.wsConnected) {
               setLiveMode("ws");
               setStatus("online", "Real-time WebSocket stream active (0 D1 reads while idle)");
@@ -2062,6 +2502,8 @@
         state.liveSessions = [];
         state.liveStats = null;
         state.probeRollups = null;
+        state.tlsClusters = [];
+        state.topAsns = [];
         render();
 
         if (window.location && window.location.protocol === "file:") {

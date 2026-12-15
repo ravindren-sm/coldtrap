@@ -13,6 +13,7 @@ import {
   renderRobotsTxt,
 } from './decoy';
 import { generateTlpClearFeed } from './feed';
+import { generateStixBundle, parseTlpClearFeedJsonl } from './stix';
 import { broadcastLiveHit, ColdTrapLiveHub, type LiveHitFrame } from './live_hub';
 import { DEFAULT_REVERT_AFTER_MS } from './personas/physics';
 import {
@@ -888,6 +889,20 @@ export default {
           headers: {
             'Content-Type': 'application/x-ndjson; charset=utf-8',
             'Content-Disposition': 'attachment; filename="coldtrap-feed.jsonl"',
+            'Cache-Control': 'no-store',
+          },
+        });
+      }
+
+      if (pathname === `/${opsPath}/api/stix` && (method === 'GET' || method === 'HEAD')) {
+        const jsonl = await generateTlpClearFeed(env);
+        const entries = parseTlpClearFeedJsonl(jsonl);
+        const bundle = generateStixBundle(entries);
+        return new Response(method === 'HEAD' ? null : JSON.stringify(bundle, null, 2), {
+          status: 200,
+          headers: {
+            'Content-Type': 'application/stix+json; charset=utf-8',
+            'Content-Disposition': 'attachment; filename="coldtrap-stix-bundle.json"',
             'Cache-Control': 'no-store',
           },
         });

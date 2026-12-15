@@ -1,4 +1,5 @@
 import { generateTlpClearFeed } from './feed';
+import { generateStixBundle, parseTlpClearFeedJsonl } from './stix';
 import type { Env } from './types';
 
 const MS_PER_DAY = 86_400_000;
@@ -187,17 +188,33 @@ async function archiveDailyFeedSnapshot(
 
   const feedJsonl = await generateTlpClearFeed(env);
   const key = `feeds/${yesterdayDateStr}.jsonl`;
+  const stixKey = `feeds/${yesterdayDateStr}.stix.json`;
   const entriesCount = feedJsonl.trim() ? feedJsonl.trim().split('\n').length : 0;
+  const generatedAt = new Date(nowMs).toISOString();
+  const stixEntries = parseTlpClearFeedJsonl(feedJsonl);
+  const stixBundle = generateStixBundle(stixEntries);
 
-  await env.R2.put(key, feedJsonl, {
-    httpMetadata: { contentType: 'application/x-ndjson; charset=utf-8' },
-    customMetadata: {
-      tlp: 'CLEAR',
-      snapshot_date_utc: yesterdayDateStr,
-      entries: String(entriesCount),
-      generated_at: new Date(nowMs).toISOString(),
-    },
-  });
+  await Promise.all([
+    env.R2.put(key, feedJsonl, {
+      httpMetadata: { contentType: 'application/x-ndjson; charset=utf-8' },
+      customMetadata: {
+        tlp: 'CLEAR',
+        snapshot_date_utc: yesterdayDateStr,
+        entries: String(entriesCount),
+        generated_at: generatedAt,
+      },
+    }),
+    env.R2.put(stixKey, JSON.stringify(stixBundle, null, 2), {
+      httpMetadata: { contentType: 'application/stix+json; charset=utf-8' },
+      customMetadata: {
+        tlp: 'CLEAR',
+        snapshot_date_utc: yesterdayDateStr,
+        entries: String(entriesCount),
+        stix_objects: String(stixBundle.objects.length),
+        generated_at: generatedAt,
+      },
+    }),
+  ]);
 
   return { key, entriesCount };
 }

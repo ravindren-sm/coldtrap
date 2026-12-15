@@ -29,6 +29,25 @@ export interface QuotaThresholds {
   dailyLimit: number;
 }
 
+export interface TlsClusterSummary {
+  tls_fp: string;
+  tls_hello_len: number | null;
+  sessions: number;
+  distinct_asns: number;
+  asns: number[];
+  countries: string[];
+  personas: PersonaId[];
+  max_score: number;
+}
+
+export interface TopAsnSummary {
+  asn: number;
+  as_org: string | null;
+  country: string | null;
+  sessions: number;
+  max_score: number;
+}
+
 export interface OpsSessionsPayload {
   sessions: DashboardSessionView[];
   stats: {
@@ -39,6 +58,8 @@ export interface OpsSessionsPayload {
   };
   quota: QuotaStatus;
   probe_rollups: ProbeRollupSummary;
+  tls_clusters: TlsClusterSummary[];
+  top_asns: TopAsnSummary[];
 }
 
 const TIER0_MAX_KEYS = 500;
@@ -1339,6 +1360,30 @@ export async function listDashboardSessions(
   let tarpitPages = 0;
   let secondsWasted = 0;
 
+  const tlsClusterMap = new Map<
+    string,
+    {
+      tls_fp: string;
+      tls_hello_len: number | null;
+      sessions: number;
+      asns: Set<number>;
+      countries: Set<string>;
+      personas: Set<PersonaId>;
+      max_score: number;
+    }
+  >();
+
+  const topAsnMap = new Map<
+    number,
+    {
+      asn: number;
+      as_org: string | null;
+      country: string | null;
+      sessions: number;
+      max_score: number;
+    }
+  >();
+
   for (const v of views) {
     if (
       v.tier === 'self_identified' ||
@@ -1350,7 +1395,88 @@ export async function listDashboardSessions(
     }
     tarpitPages += v.trapped_pages ?? 0;
     secondsWasted += v.seconds_wasted ?? 0;
+
+    const tlsFp = typeof v.tls_fp === 'string' ? v.tls_fp.trim() : '';
+    if (tlsFp) {
+      const helloLen =
+        typeof v.tls_hello_len === 'number' && Number.isFinite(v.tls_hello_len)
+          ? v.tls_hello_len
+          : null;
+      const clusterKey = `${tlsFp}|${helloLen ?? ''}`;
+      let cluster = tlsClusterMap.get(clusterKey);
+      if (!cluster) {
+        cluster = {
+          tls_fp: tlsFp,
+          tls_hello_len: helloLen,
+          sessions: 0,
+          asns: new Set<number>(),
+          countries: new Set<string>(),
+          personas: new Set<PersonaId>(),
+          max_score: 0,
+        };
+        tlsClusterMap.set(clusterKey, cluster);
+      }
+      cluster.sessions += 1;
+      if (typeof v.asn === 'number' && Number.isFinite(v.asn) && v.asn > 0) {
+        cluster.asns.add(v.asn);
+      }
+      if (typeof v.country === 'string' && v.country.trim()) {
+        cluster.countries.add(v.country.trim());
+      }
+      cluster.personas.add(v.persona);
+      cluster.max_score = Math.max(cluster.max_score, Number(v.score ?? 0));
+    }
+
+    if (typeof v.asn === 'number' && Number.isFinite(v.asn) && v.asn > 0) {
+      let asnEntry = topAsnMap.get(v.asn);
+      const asOrg = typeof v.as_org === 'string' && v.as_org.trim() ? v.as_org.trim() : null;
+      const country = typeof v.country === 'string' && v.country.trim() ? v.country.trim() : null;
+      if (!asnEntry) {
+        asnEntry = {
+          asn: v.asn,
+          as_org: asOrg,
+          country,
+          sessions: 0,
+          max_score: 0,
+        };
+        topAsnMap.set(v.asn, asnEntry);
+      }
+      asnEntry.sessions += 1;
+      if (!asnEntry.as_org && asOrg) asnEntry.as_org = asOrg;
+      if (!asnEntry.country && country) asnEntry.country = country;
+      asnEntry.max_score = Math.max(asnEntry.max_score, Number(v.score ?? 0));
+    }
   }
+
+  const tlsClusters: TlsClusterSummary[] = Array.from(tlsClusterMap.values())
+    .map((c) => {
+      const asns = Array.from(c.asns).sort((a, b) => a - b);
+      return {
+        tls_fp: c.tls_fp,
+        tls_hello_len: c.tls_hello_len,
+        sessions: c.sessions,
+        distinct_asns: asns.length,
+        asns,
+        countries: Array.from(c.countries).sort(),
+        personas: Array.from(c.personas).sort() as PersonaId[],
+        max_score: c.max_score,
+      };
+    })
+    .sort(
+      (a, b) =>
+        b.sessions - a.sessions ||
+        b.distinct_asns - a.distinct_asns ||
+        b.max_score - a.max_score ||
+        a.tls_fp.localeCompare(b.tls_fp),
+    )
+    .slice(0, 12);
+
+  const topAsns: TopAsnSummary[] = Array.from(topAsnMap.values())
+    .sort(
+      (a, b) =>
+        b.sessions - a.sessions || b.max_score - a.max_score || a.asn - b.asn,
+    )
+    .slice(0, 10);
 
   const payload: OpsSessionsPayload = {
     sessions: views,
@@ -1362,6 +1488,8 @@ export async function listDashboardSessions(
     },
     quota,
     probe_rollups: probeRollups,
+    tls_clusters: tlsClusters,
+    top_asns: topAsns,
   };
 
   cachedDashboard = {
